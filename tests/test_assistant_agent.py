@@ -190,6 +190,46 @@ class TestLLMExtractor(unittest.TestCase):
         dom, vals = LLMExtractor(self.FakeLLM("I think north")).extract("In the north, please.", "area")
         self.assertEqual(vals, {"area": "north"})
 
+    def test_whisper_gets_spell_prompt_only_on_spelling_turns(self):
+        from types import SimpleNamespace
+        from assistant_agent.audio import SPELL_PROMPT, AudioChannel
+
+        class FakeASR:
+            prompts = []
+
+            def recognize(self, audio, seed=0, prompt=None):
+                self.prompts.append(prompt)
+                return {"text": "x", "words": [], "samples": [], "no_speech_prob": 0.0,
+                        "compression_ratio": 1.0, "avg_logprob": 0.0}
+
+        tts = SimpleNamespace(cache={"a.wav": [0.0] * 1600})
+        mixer = SimpleNamespace(mix=lambda s, c, snr, rng: (s, None), blind_snr=lambda m: 40.0)
+        asr = FakeASR()
+        ch = AudioChannel(tts, asr, mixer)
+        for action in ("spell", "normal", "confirm"):
+            ch(SimpleNamespace(mode="speech", audio_file="a.wav", turn=1, assistant_action=action))
+        self.assertEqual(asr.prompts, [SPELL_PROMPT, None, None])
+        AudioChannel(tts, asr, mixer, spell_prompt=None)(
+            SimpleNamespace(mode="speech", audio_file="a.wav", turn=1, assistant_action="spell"))
+        self.assertIsNone(asr.prompts[-1])                                # switch it off
+
+    def test_for_people_homophone(self):
+        """Smoke 7431532: "Four people." -> Whisper "For people." -> LLM people='people'."""
+        from assistant_agent import LLMExtractor
+        from assistant_agent.values import fix_count_homophones
+        ex = LLMExtractor(self.FakeLLM('{"domain": null, "slots": {"people": "people"}}'))
+        self.assertEqual(ex.extract("For people.", asked_slot="people")[1], {"people": "four"})
+        self.assertEqual(ex.filled_from_rules, "people")
+        r = RuleExtractor()
+        self.assertEqual(canonical("stay", r.extract("To nights, please.", asked_slot="stay")[1]["stay"]), "2")
+        self.assertEqual(canonical("people", r.extract("A table for 6 people.", asked_slot="people")[1]["people"]), "6")
+        # only right before a count noun
+        self.assertEqual(fix_count_homophones("a table for two"), "a table for two")
+        self.assertEqual(fix_count_homophones("i'd like to book"), "i'd like to book")
+        # a real number from the LLM is kept
+        ok = LLMExtractor(self.FakeLLM('{"domain": null, "slots": {"people": "4"}}'))
+        self.assertEqual(ok.extract("For people.", asked_slot="people")[1], {"people": "4"})
+
     def test_truncated_spoken_email_is_rebuilt(self):
         """Smoke 7222740: Whisper 'Meghan Chang 5-0 at gmail.com' -> LLM kept only '5-0@gmail.com'."""
         from assistant_agent import LLMExtractor
@@ -526,7 +566,7 @@ class TestAudioChannelWiring(unittest.TestCase):
         def __init__(self):
             self.seen = []
 
-        def recognize(self, audio, seed=0):
+        def recognize(self, audio, seed=0, prompt=None):
             self.seen.append((len(audio), seed))
             return {"text": "It's Varun Kamath.", "words": [("It's", .9), ("Varun", .4), ("Kamath", .3)],
                     "samples": ["It's Varun Kamath."] * 3, "no_speech_prob": .01,

@@ -113,3 +113,83 @@ Moving from 10 dB to 5 dB makes substitutions rise. Sidetalk at 5 dB doubles the
 Two caveats if you use this table for RQ1:
 1. **`insertion` mixes two cases.** It covers both "a whole slot was invented" and "extra words inside a value." If the difference matters for your write-up, split it.
 2. **Rows are pooled across all 10 policies.** The same first utterance is counted about 10 times. The fractions are still fine, but don't report the raw counts as independent samples.
+
+
+---
+
+
+下面是在 PACE 上跑新代码的步骤。所有命令都来自 fgao 上的 [jobs/README.md](jobs/README.md) 和 job 脚本，我已经对照过了。
+
+## 第 0 步：把代码送到 PACE
+
+合并 commit `8af38a0` 目前只在你的电脑上，PACE 拿不到。在本地执行：
+
+```bash
+git push origin fgao
+```
+
+然后登录 PACE，在仓库目录里切到 fgao：
+
+```bash
+ssh <gt-user>@login-ice.pace.gatech.edu
+cd ~/scratch/ConversationalAI_FinalProj
+git status                   # 先看看 PACE 上有没有没提交的改动（通常只有 logs/）
+git fetch origin
+git checkout fgao
+git pull origin fgao
+mkdir -p logs
+```
+
+如果 PACE 上的目录不是 git clone（当初是用 scp 传上去的），就再 scp 一次，或者直接 `git clone -b fgao` 一份新的。
+
+**环境只需要配置一次。** 之前 smoke test 在 PACE 上跑过，说明 `~/scratch/envs/u2r` 已经有了，MUSAN 也已经链接到 `datasets/musan`。如果 `git pull` 之后报缺少某个包，再运行一次 `bash jobs/setup_env.sh`。
+
+## 第 1 步：smoke test（约 30–60 分钟）
+
+```bash
+sbatch jobs/smoke_test.sbatch
+squeue -u $USER                       # 看排队和运行状态
+tail -f logs/smoke-<jobid>.out
+```
+
+它分 6 步运行，从最小的部分开始：单元测试 → 音频链路 → 一段不用 LLM 的对话 → 启动 vLLM → 完整流程 → mock 评估。重点看两处：
+- **第 1 步**应该显示 `Ran 66 tests ... OK`。
+- **第 5 步**打印的对话里，category 类槽位应该不再被要求拼写，打字之后应该有读回确认。
+
+## 第 2 步：小规模 clean 实验，确认修复有效
+
+这一步回答的问题是：**在真实音频下，confirm 和 type 的成功率有没有明显高于 accept？** 跳过 replay，速度快很多：
+
+```bash
+sbatch --export=ALL,PHASE=fit,N=20,SEEDS=0,TAG=clean_check,\
+EXTRA="--conditions clean noise:10 --policies accept confirm spell type --no-replay" \
+  jobs/run_phase.sbatch
+```
+
+跑完后，`logs/run-<jobid>.out` 的末尾会有一张成功率表，可以直接和 midterm 对比。midterm 在 clean 条件下的成功率是：accept 23%、confirm 40%、spell 3%、type 30%。如果 confirm 和 type 达不到 70% 左右，就把日志拿回来，我们继续查。
+
+## 第 3 步：正式实验（第 2 步通过后再跑）
+
+```bash
+# fit：train 集的 goals，clean 加 4 个 SNR，带 replay，每个 seed 一个 job
+for s in 0 1 2; do sbatch --export=ALL,PHASE=fit,N=50,SEEDS=$s,TAG=fit_s$s jobs/run_phase.sbatch; done
+
+# 三个 job 都完成后，在登录节点上训练（CPU，约 1 分钟）
+source /usr/local/pace-apps/manual/packages/anaconda3/2023.03/etc/profile.d/conda.sh && conda activate ~/scratch/envs/u2r
+python -m assistant_agent.train --attempts logs/fit_s*/attempts.jsonl --replays logs/fit_s*/replays.jsonl --out models/fit
+
+# eval：test 集的 goals，music 和 sidetalk 条件，所有 policy
+for s in 0 1 2; do sbatch --export=ALL,PHASE=eval,N=50,SEEDS=$s,MODELS=models/fit,TAG=eval_s$s jobs/run_phase.sbatch; done
+
+# 合并三个 seed 的结果，然后出表
+python -m assistant_agent.export logs/eval_s0 logs/eval_s1 logs/eval_s2 --out logs/eval_all
+cd error_scripts && python evaluate.py --turns ../logs/eval_all/eval_turns.jsonl \
+  --goals ../logs/eval_all/goals.json --slots ../logs/eval_all/eval_slots.jsonl --out ../results/final
+```
+
+eval 是最大的一组 job：12 个 policy × 4 个条件 × 50 个 goal。如果超过 8 小时的时限，可以用 `EXTRA="--conditions music:10 music:5"` 或 `EXTRA="--policies u2r accept confirm"` 把它拆成更小的 job。
+
+## 两个需要注意的默认值
+
+- **`--typo-review` 默认是 0.8**（fgao 设的）：用户会自己发现并改掉 80% 的打字错误，再加上读回确认，TYPE 会变得非常可靠。这是一个建模假设，报告里要写明。最好再跑一组 `EXTRA="--typo-review 0"` 作为敏感性分析。
+- **GPU**：脚本申请的是 `gpu:H100:1`。如果课程分配的是更小的卡，`common.sh` 会改成只启动 Llama，让它同时扮演顾客和 agent，并在日志里打一条警告。这时顾客和 agent 用的是同一个模型，实验设计就变了，要留意。
