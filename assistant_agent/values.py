@@ -146,10 +146,18 @@ def parse_time(text: str) -> str | None:
     return f"{hour:02d}:{minute:02d}"
 
 
+_DIGIT_HOMOPHONES = {"for": "4", "fore": "4", "to": "2", "too": "2"}
+
+
 def digits_from(text: str) -> str:
     """'four oh four, 555 12 34' -> '4045551234'. Handles 'double five'."""
     out, double = [], False
-    for tok in re.findall(r"\d+|[a-z]+", text.lower()):
+    toks = re.findall(r"\d+|[a-z]+", text.lower())
+    for i, tok in enumerate(toks):
+        # '600 for 976113': between two digit tokens, for/to are the homophones 4/2
+        if tok in _DIGIT_HOMOPHONES and 0 < i < len(toks) - 1 and \
+                all(t.isdigit() or t in DIGIT_WORDS for t in (toks[i - 1], toks[i + 1])):
+            tok = _DIGIT_HOMOPHONES[tok]
         if tok.isdigit():
             out.append(tok * (2 if double else 1) if len(tok) == 1 else tok)
         elif tok in DIGIT_WORDS:
@@ -191,6 +199,29 @@ def restore_at(addr: str) -> str:
     return f"{local}@{m.group('domain')}" if local else addr
 
 
+def edit_distance(a: str, b: str) -> int:
+    """Levenshtein distance where swapping two neighbouring letters counts as one edit."""
+    d = [[i + j if i * j == 0 else 0 for j in range(len(b) + 1)] for i in range(len(a) + 1)]
+    for i in range(1, len(a) + 1):
+        for j in range(1, len(b) + 1):
+            d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] != b[j - 1]))
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                d[i][j] = min(d[i][j], d[i - 2][j - 2] + 1)
+    return d[-1][-1]
+
+
+def snap_domain(addr: str) -> str:
+    """Fix a common mail domain that lost or swapped one letter: 'x@yaho.com' -> 'x@yahoo.com',
+    'x@outlok.com' -> 'x@outlook.com'. Spelled double letters ('O. O.') often come back as
+    one from Whisper. Only one edit, only to a single nearest common domain; anything
+    else (a company domain, two edits away) is left alone."""
+    m = re.fullmatch(r"(?P<local>[^@]+)@(?P<name>[a-z0-9\-]+)(?P<tld>\.[a-z.]{2,})", addr)
+    if not m or m.group("name") in COMMON_EMAIL_DOMAINS:
+        return addr
+    near = [d for d in COMMON_EMAIL_DOMAINS if len(d) >= 4 and edit_distance(m.group("name"), d) == 1]
+    return f"{m.group('local')}@{near[0]}{m.group('tld')}" if len(near) == 1 else addr
+
+
 def spoken_email_to_written(text: str) -> str:
     """'varun dot k at gmail dot com' -> 'varun.k@gmail.com'."""
     toks = re.findall(r"[a-z0-9]+|[@._+\-]", text.lower())
@@ -205,6 +236,9 @@ def _find_term(text: str, terms) -> str | None:
     return None
 
 
+_ONE_RE = re.compile(r"(?:(?:a|an|one|just) )?(?:single(?: room| person)?|night|person|just me|myself|me)")
+
+
 def canonical(slot: str, value: str | None) -> str:
     if value is None:
         return ""
@@ -217,11 +251,13 @@ def canonical(slot: str, value: str | None) -> str:
         if "@" not in low and re.search(r"\bat\b", low):
             low = spoken_email_to_written(low)
         low = re.sub(r"(?<=\d)-(?=\d)", "", low)          # Whisper writes "fifty" / "five oh" as "5-0"
-        return restore_at(re.sub(r"\s+", "", low).strip("."))
+        return snap_domain(restore_at(re.sub(r"\s+", "", low).strip(".")))
     if slot == "phone":
         d = digits_from(low)
         return format_phone(d) if d else normalize(low)
     if slot in ("people", "stay"):
+        if _ONE_RE.fullmatch(low):                    # the LLM's 'single' (room) / 'night'
+            return "1"
         n = words_to_int(low)
         return str(n) if n is not None else normalize(low)
     if slot == "time":
