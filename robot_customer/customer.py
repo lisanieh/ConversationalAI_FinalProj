@@ -88,7 +88,8 @@ class RobotCustomer:
         elif path is RoutePath.TYPE:
             # Separate RNG per (goal seed, run seed, turn) so reruns give identical typos.
             rng = random.Random(self.goal.seed * 1000 + turn + 1_000_003 * self.run_seed)
-            res = add_typos(value, self.typo_rate, rng)
+            res = add_typos(value, self.typo_rate, rng,
+                            keyboard="numpad" if slot == "phone" else "qwerty")
             pkg.mode = "typed"
             pkg.true_text = value
             pkg.typed_text = res.typed

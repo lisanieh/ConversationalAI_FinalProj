@@ -89,6 +89,10 @@ class TestSpeechText(unittest.TestCase):
 class TestTypos(unittest.TestCase):
     def test_zero_rate_is_identity(self):
         self.assertEqual(add_typos("varun.k@gmail.com", 0.0).typed, "varun.k@gmail.com")
+        # a phone number typed on a number pad only ever turns into other digits
+        for s in range(200):
+            t = add_typos("687 847 5866", 0.3, random.Random(s), keyboard="numpad").typed
+            self.assertTrue(all(c.isdigit() or c == " " for c in t), t)
 
     def test_reproducible(self):
         a = add_typos("varun.k@gmail.com", 0.3, random.Random(5))

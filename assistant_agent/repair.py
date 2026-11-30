@@ -7,7 +7,8 @@ Decoders are rules, written against what the robot customer produces:
   spell    ``spell_out``:  'V. A. R. U. N. dot. K. at. G. M. A. I. L. dot. com.'
                            'four. oh. four, five. five. five, one. two. three. four.'
            Whisper may also write it as 'V-A-R-U-N dot K at ...' or 'varun dot k ...'.
-  type     ``typed_text`` (with typos) arrives as is.
+  type     ``typed_text`` (with typos) arrives as is. Closed-list slots (area, day,
+           price range, hotel type, food) are snapped to the nearest option.
   confirm  a natural "Yes, that's right." / "No, it's ...". The value of a
            correction is extracted from the answer.
   cannot   ``CANNOT_TYPE_LINE`` ("Sorry, I'm driving, I can't type right now.").
@@ -17,7 +18,16 @@ from __future__ import annotations
 
 import re
 
+from robot_customer.goal_builder import AREAS, DAYS, HOTEL_TYPES, PRICE_RANGES
+
+from .extract import FOOD_TERMS
 from .values import DIGIT_WORDS, canonical, display, format_phone
+
+# Slots whose answer comes from a closed list. A typed answer is snapped to the
+# nearest option, the way a form's autocomplete or dropdown would.
+CLOSED_VOCAB = {"area": AREAS, "day": DAYS, "pricerange": PRICE_RANGES,
+                "type": HOTEL_TYPES, "food": FOOD_TERMS}
+MAX_SNAP_EDITS = 2
 
 LABEL = {"area": "area", "pricerange": "price range", "type": "type of place",
          "food": "type of food", "day": "day", "people": "number of people",
@@ -72,6 +82,32 @@ _EMAIL_RE = re.compile(r"[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}")
 CANNOT_TYPE_RE = re.compile(r"\b(can'?t|cannot|can not|unable to|not able to)\s+(type|text)\b|\bdriving\b", re.I)
 
 
+def edit_distance(a: str, b: str) -> int:
+    """Levenshtein distance where swapping two neighbouring letters counts as one edit."""
+    d = [[i + j if i * j == 0 else 0 for j in range(len(b) + 1)] for i in range(len(a) + 1)]
+    for i in range(1, len(a) + 1):
+        for j in range(1, len(b) + 1):
+            d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] != b[j - 1]))
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                d[i][j] = min(d[i][j], d[i - 2][j - 2] + 1)
+    return d[-1][-1]
+
+
+def decode_typed(text: str, slot: str) -> str:
+    """A typed answer, canonicalized. For a closed-list slot a typo is snapped to the
+    single nearest option within MAX_SNAP_EDITS ('satruday' -> 'saturday'). A tie
+    ('wast': east or west?) or nothing close leaves the value as typed."""
+    value = canonical(slot, text)
+    options = CLOSED_VOCAB.get(slot)
+    if not value or not options or value in options:
+        return value
+    dist = sorted((edit_distance(value, o), o) for o in options)
+    best, opt = dist[0]
+    if best <= MAX_SNAP_EDITS and (len(dist) == 1 or dist[1][0] > best):
+        return opt
+    return value
+
+
 def is_cannot_type(text: str) -> bool:
     return bool(CANNOT_TYPE_RE.search(text or ""))
 
@@ -92,6 +128,15 @@ def decode_spelled(text: str, slot: str) -> str:
         return canonical(slot, _EMAIL_RE.search(low).group())
     words = []
     low = re.sub(r"(?<=\b[a-z0-9])-(?=[a-z0-9]\b)", " ", low)   # 'V-A-R-U-N': hyphens between letters
+    if slot == "email":
+        # 'B-AT-O-U-T', 'K-DOT-C': hyphens around spoken symbols are letter separators too
+        low = re.sub(r"(?<=\b[a-z0-9])-(?=(?:at|dot)\b)", " ", low)
+        low = re.sub(r"(?<=\bat)-(?=[a-z0-9]\b)|(?<=\bdot)-(?=[a-z0-9]\b)", " ", low)
+        # A literal '.' inside an address ('stephanie.g', 'gmail.com') is part of the value.
+        # Only 'V.A.R' (single letter on both sides) or a '.' next to a space is a pause.
+        low = re.sub(r"(?<![a-z0-9])([a-z0-9]+)\.(?=([a-z0-9]+))",
+                     lambda m: m.group(0) if len(m.group(1)) == 1 and len(m.group(2)) == 1
+                     else m.group(1) + " dot ", low)
     for group in re.split(r",|;|\bspace\b", low):
         units = []
         for tok in re.findall(r"[a-z]+|\d|[@._+\-']", group):

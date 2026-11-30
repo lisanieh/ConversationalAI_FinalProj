@@ -32,6 +32,15 @@ def _build_neighbors() -> dict[str, str]:
 
 QWERTY_NEIGHBORS = _build_neighbors()
 
+# Phone numbers are typed on a number pad, so a slip lands on another digit:
+#   1 2 3 / 4 5 6 / 7 8 9 / _ 0 _
+_PAD = ["123", "456", "789", " 0 "]
+NUMPAD_NEIGHBORS = {
+    c: "".join(_PAD[rr][ii] for rr in range(4) for ii in range(3)
+               if (rr, ii) != (r, i) and abs(rr - r) <= 1 and abs(ii - i) <= 1 and _PAD[rr][ii] != " ")
+    for r, row in enumerate(_PAD) for i, c in enumerate(row) if c != " "
+}
+
 
 @dataclass
 class TypoResult:
@@ -46,8 +55,10 @@ class TypoResult:
 
 def add_typos(text: str, rate: float = 0.02, rng: random.Random | None = None,
               kinds: tuple[str, ...] = ("neighbor", "swap", "drop"),
-              weights: tuple[float, ...] = (0.5, 0.25, 0.25)) -> TypoResult:
+              weights: tuple[float, ...] = (0.5, 0.25, 0.25), keyboard: str = "qwerty") -> TypoResult:
+    """keyboard: "qwerty" (default) or "numpad" (phone numbers: a slip hits a neighbouring digit)."""
     rng = rng or random.Random(0)
+    neighbors = NUMPAD_NEIGHBORS if keyboard == "numpad" else QWERTY_NEIGHBORS
     chars = list(text)
     out: list[str] = []
     edits: list[dict] = []
@@ -69,7 +80,7 @@ def add_typos(text: str, rate: float = 0.02, rng: random.Random | None = None,
             i += 1
             continue
         # neighbor (also the fallback when a swap is impossible)
-        pool = QWERTY_NEIGHBORS.get(c.lower())
+        pool = neighbors.get(c.lower())
         if pool:
             n = rng.choice(pool)
             n = n.upper() if c.isupper() else n

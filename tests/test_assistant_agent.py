@@ -64,6 +64,47 @@ class TestRepairDecoding(unittest.TestCase):
         self.assertEqual(decode_spelled("varun.k@gmail.com", "email"), "varun.k@gmail.com")
         self.assertEqual(decode_spelled("4 0 4, 5 5 5, 1 2 3 4", "phone"), "404 555 1234")
 
+    def test_typed_closed_list_values_are_snapped(self):
+        from assistant_agent.repair import decode_typed, edit_distance
+        self.assertEqual(edit_distance("satruday", "saturday"), 1)          # a swap is one edit
+        # midterm typed values that were committed wrong
+        for slot, typed, want in [("day", "satruday", "saturday"), ("day", "sundya", "sunday"),
+                                  ("pricerange", "expensiev", "expensive"), ("area", "Souht", "south"),
+                                  ("type", "guesthosue", "guesthouse"), ("food", "itlaian", "italian")]:
+            self.assertEqual(decode_typed(typed, slot), want, typed)
+        self.assertEqual(decode_typed("wast", "area"), "wast")             # east or west: don't guess
+        self.assertEqual(decode_typed("xyzzy", "food"), "xyzzy")           # nothing close: keep it
+        self.assertEqual(decode_typed("Jlel Garcia", "name"), "jlel garcia")  # open slots are untouched
+
+    def test_short_dontcare_values(self):
+        # midterm extractor outputs that were scored as spurious slots
+        for slot, v in [("area", "anywhere"), ("food", "any kind is fine"), ("area", "Any area."),
+                        ("pricerange", "any price range works"), ("type", "either one is fine"),
+                        ("food", "any type of food")]:
+            self.assertEqual(canonical(slot, v), "dontcare", v)
+        # a real value that merely contains such a word is kept
+        for slot, v in [("area", "anywhere in the centre"), ("food", "anything italian"),
+                        ("name", "Anya Smith"), ("type", "guesthouse")]:
+            self.assertNotEqual(canonical(slot, v), "dontcare", v)
+
+    def test_spell_email_keeps_literal_dots(self):
+        # real Whisper outputs from experiment_logs/midterm_7210236 that lost their dots
+        self.assertEqual(decode_spelled("stephanie.g at gmail.com", "email"), "stephanie.g@gmail.com")
+        self.assertEqual(decode_spelled("MEGANCHANG5, 0 at gmail.com.", "email"), "meganchang50@gmail.com")
+        self.assertEqual(decode_spelled("D-E-N-N-I-S dot B-AT-O-U-T-L-O-O-K dot com", "email"),
+                         "dennis.b@outlook.com")
+        # '@' glued away before a common domain (also midterm Whisper outputs)
+        self.assertEqual(decode_spelled("charmonatgmail.com", "email"), "charmon@gmail.com")
+        self.assertEqual(decode_spelled("areedat, outlook.com", "email"), "areed@outlook.com")
+        self.assertEqual(decode_spelled("sara.f-gmail.com", "email"), "sara.f@gmail.com")
+        self.assertEqual(canonical("email", "aromanatoutlook.com"), "aroman@outlook.com")
+        # 'at' that belongs to the name stays: 'pat at gmail' -> 'patatgmail' -> pat@
+        self.assertEqual(canonical("email", "patatgmail.com"), "pat@gmail.com")
+        # unknown domain: leave it alone rather than guess
+        self.assertEqual(canonical("email", "areedat.com"), "areedat.com")
+        # dots between single letters are still pauses
+        self.assertEqual(decode_spelled("V.A.R.U.N. dot K. at G.M.A.I.L. dot com.", "email"), "varun.k@gmail.com")
+
     def test_confirm(self):
         r = RuleExtractor()
         self.assertEqual(decode_confirm("Yes, that's right.", "day", "friday", r), ("yes", "friday"))
@@ -224,6 +265,39 @@ class TestAgentDialogues(unittest.TestCase):
         self.assertTrue(any(a["repair_channel"] == "spell_fallback" for a in agent.attempts))
         rows, dlg = score_dialogue(agent, customer, {"policy": "type"})
         self.assertTrue(dlg["joint_goal_correct"])                   # spelling has no typos
+
+    def test_only_name_and_email_are_spelled(self):
+        for seed in range(10):
+            customer, agent = _run(seed, "spell")
+            spelled = {p.slot for p in customer.packages if p.path == "spell"}
+            self.assertLessEqual(spelled, {"name", "email"}, seed)
+            for a in agent.attempts:
+                if a["mode"] == "speech" and a["slot"] not in ("name", "email"):
+                    self.assertEqual((a["chosen_action"], a["action"], a["repair_channel"]),
+                                     ("spell", "confirm", "spell->confirm"))
+
+    def test_resolve_and_allowed_actions(self):
+        from assistant_agent.config import allowed_actions, resolve_action
+        self.assertEqual(allowed_actions("email"), ("accept", "confirm", "spell", "type"))
+        self.assertEqual(allowed_actions("area"), ("accept", "confirm", "type"))
+        self.assertEqual(allowed_actions("area", can_type=False), ("accept", "confirm"))
+        self.assertEqual(resolve_action("name", "type", can_type=False), ("spell", "spell_fallback"))
+        self.assertEqual(resolve_action("time", "type", can_type=False), ("confirm", "confirm_fallback"))
+        self.assertEqual(resolve_action("food", "spell"), ("confirm", "spell->confirm"))
+        self.assertEqual(resolve_action("food", "type"), ("type", "type"))
+
+    def test_u2r_never_spells_a_category(self):
+        # outcome table where SPELL looks best everywhere: U2R must still not pick it for 'area'
+        table = {k: dict(v) for k, v in TestPolicies.TABLE.items()}
+        for k in table:
+            if k.startswith("spell|"):
+                table[k].update(r=0.99, e=0.0, c=0.1)
+        u = U2R(RepairOutcomeModel(table))
+        from assistant_agent.config import allowed_actions
+        ctx = {"p_hat": 0.9, "slot_type": "category", "actions": allowed_actions("area")}
+        self.assertNotEqual(u.choose(ctx), "spell")
+        ctx = {"p_hat": 0.9, "slot_type": "name", "actions": allowed_actions("name")}
+        self.assertEqual(u.choose(ctx), "spell")
 
     def test_typed_baseline_asks_by_typing(self):
         seed = next(s for s in range(100) if GoalBuilder().build(s).can_type)

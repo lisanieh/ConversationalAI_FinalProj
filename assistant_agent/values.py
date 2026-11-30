@@ -25,6 +25,12 @@ DONTCARE_RE = re.compile(r"\b(no (particular )?preference|(don'?t|do not) have (
                          r"don'?t (mind|care)|doesn'?t matter|dontcare|any(thing)? (is fine|will do)|"
                          r"whatever)\b")
 DONTCARE = "dontcare"
+# Short values that are a "don't care" on their own: 'anywhere', 'any kind is fine', 'either works'.
+# Whole value only, so 'a hotel anywhere in the centre' is not caught.
+DONTCARE_VALUE_RE = re.compile(
+    r"^(any ?where|any|either( one)?|any (kind|type|sort|area|part of (the )?town|location|price( range)?|"
+    r"cuisine|food|day|time)( of (food|cuisine|place|hotel|restaurant))?)"
+    r"( (is|would be|will be) (fine|ok|okay|good)| works| will do)?$")
 
 _DAY_ABBR = {"mon": "monday", "tue": "tuesday", "tues": "tuesday", "wed": "wednesday",
              "thu": "thursday", "thur": "thursday", "thurs": "thursday", "fri": "friday",
@@ -140,6 +146,27 @@ def format_phone(digits: str) -> str:
 _SPOKEN_SYMBOLS = {"dot": ".", "at": "@", "dash": "-", "hyphen": "-", "underscore": "_", "plus": "+"}
 
 
+COMMON_EMAIL_DOMAINS = ("gmail", "yahoo", "hotmail", "outlook", "icloud", "aol")
+_GLUED_DOMAIN_RE = re.compile(r"^(?P<local>.+?)(?P<at>at)?[.,_\-]*(?P<domain>(?:%s)\.[a-z]{2,})$"
+                              % "|".join(COMMON_EMAIL_DOMAINS))
+
+
+def restore_at(addr: str) -> str:
+    """Put back an '@' that the recognizer glued away, but only before a common domain.
+
+    'charmonatgmail.com' -> 'charmon@gmail.com', 'dmilesat,outlook.com' -> 'dmiles@outlook.com',
+    'sara.f-gmail.com' -> 'sara.f@gmail.com'. An address that already has '@', or whose
+    domain is not a common one, is returned unchanged.
+    """
+    if "@" in addr:
+        return addr
+    m = _GLUED_DOMAIN_RE.match(addr)
+    if not m:
+        return addr
+    local = m.group("local").rstrip(".,_-")
+    return f"{local}@{m.group('domain')}" if local else addr
+
+
 def spoken_email_to_written(text: str) -> str:
     """'varun dot k at gmail dot com' -> 'varun.k@gmail.com'."""
     toks = re.findall(r"[a-z0-9]+|[@._+\-]", text.lower())
@@ -160,12 +187,12 @@ def canonical(slot: str, value: str | None) -> str:
     low = str(value).strip().lower().strip(" .,!?;:")
     if not low:
         return ""
-    if low == DONTCARE or DONTCARE_RE.search(low):
+    if low == DONTCARE or DONTCARE_RE.search(low) or DONTCARE_VALUE_RE.match(low):
         return DONTCARE
     if slot == "email":
         if "@" not in low and re.search(r"\bat\b", low):
             low = spoken_email_to_written(low)
-        return re.sub(r"\s+", "", low).strip(".")
+        return restore_at(re.sub(r"\s+", "", low).strip("."))
     if slot == "phone":
         d = digits_from(low)
         return format_phone(d) if d else normalize(low)
