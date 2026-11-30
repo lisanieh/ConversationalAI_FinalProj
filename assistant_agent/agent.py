@@ -13,10 +13,13 @@ The agent never sees the goal: ``scoring.score_dialogue`` adds the truth later.
 Rules the agent follows:
   * Typed input is accepted as is (it does not go through Whisper).
   * One question per turn: several heard values queue their repairs.
-  * "No" to a confirmation without a new value -> spell (name/email/phone) or
+  * Only name and email are ever spelled (config.SPELL_SLOT_TYPES). A SPELL
+    choice for any other slot becomes CONFIRM (logged as ``spell->confirm``).
+  * "No" to a confirmation without a new value -> spell (name/email) or
     a plain re-ask (other slots). That follow-up is committed as it is heard.
   * Once the customer says they cannot type, TYPE is never asked again; a
-    TYPE choice becomes SPELL (logged as ``spell_fallback``).
+    TYPE choice becomes SPELL (``spell_fallback``), or CONFIRM for a slot
+    that is not spelled (``confirm_fallback``).
   * A slot that gets no value after ``max_asks`` questions is left empty.
 """
 
@@ -25,13 +28,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .channel import Heard, slot_features
-from .config import DOMAINS, EFFORT, ENTITY_SLOTS, schema, slot_type
+from .config import DOMAINS, EFFORT, allowed_actions, can_spell, resolve_action, schema, slot_type
 from .extract import RuleExtractor
 from .llm import parse_json
 from .policies import Policy
 from .prompts import CHOOSE_PROMPT, MISHEAR_PROMPT
-from .repair import (ASK_DOMAIN, BOOKED, GREETING, decode_confirm, decode_spelled, is_cannot_type,
-                     request)
+from .repair import (ASK_DOMAIN, BOOKED, GREETING, decode_confirm, decode_spelled, decode_typed,
+                     is_cannot_type, request)
 from .values import DONTCARE, canonical
 
 
@@ -101,7 +104,7 @@ class U2RAgent:
             self._new_value(slot, raw, heard)
 
     def _new_value(self, slot: str, raw: str, heard: Heard) -> dict | None:
-        hyp = canonical(slot, raw)
+        hyp = decode_typed(raw, slot) if heard.mode == "typed" else canonical(slot, raw)
         if not hyp:
             return None
         if hyp == DONTCARE:
@@ -127,18 +130,18 @@ class U2RAgent:
             att["p_hat"] = self.estimator.predict_one(feats, st)
         if self.ask_llm and self.llm is not None:
             att["llm_p_wrong"] = self.llm_p_wrong(heard.text, slot, hyp)
+        can_type = not self.user_cannot_type
         ctx = {"p_hat": att["p_hat"], "slot_type": st, "features": feats, "agent": self,
-               "transcript": heard.text, "slot": slot, "hyp": hyp, "can_type": not self.user_cannot_type}
-        action = self.policy.choose(ctx)
+               "transcript": heard.text, "slot": slot, "hyp": hyp, "can_type": can_type,
+               "actions": allowed_actions(slot, can_type)}
+        chosen = self.policy.choose(ctx)
+        action, channel = resolve_action(slot, chosen, can_type)
         att["expected_costs"] = ctx.get("expected_costs")
-        att["action"] = action
+        att["chosen_action"], att["action"] = chosen, action
         if action == "accept":
             self._commit(att, hyp)
-        elif action == "type" and self.user_cannot_type:
-            att["repair_channel"] = "spell_fallback"
-            self.queue.append(Pending(slot, "spell", att))
         else:
-            att["repair_channel"] = action
+            att["repair_channel"] = channel
             self.queue.append(Pending(slot, action, att))
         self.state[slot] = hyp                        # provisional until the repair answer
         return att
@@ -154,11 +157,11 @@ class U2RAgent:
 
         if p.action == "type":
             if heard.mode == "typed":
-                self._commit(att, canonical(p.slot, heard.text) or hyp)
+                self._commit(att, decode_typed(heard.text, p.slot) or hyp)
             elif is_cannot_type(heard.text):
                 self.user_cannot_type = True
-                att["repair_channel"] = "spell_fallback"
-                self.queue.insert(0, Pending(p.slot, "spell", att))
+                action, att["repair_channel"] = resolve_action(p.slot, "type", can_type=False)
+                self.queue.insert(0, Pending(p.slot, action, att))
             else:                                     # answered by voice anyway
                 _, vals = self.rules.extract(heard.text, asked_slot=p.slot)
                 self._commit(att, canonical(p.slot, vals.get(p.slot)) or hyp)
@@ -169,7 +172,7 @@ class U2RAgent:
             if verdict == "yes" or value:
                 self._commit(att, value or hyp)
             else:
-                follow = "spell" if p.slot in ENTITY_SLOTS else "reask"
+                follow = "spell" if can_spell(p.slot) else "reask"
                 att["repair_channel"] = f"confirm+{follow}"
                 self.queue.insert(0, Pending(p.slot, follow, att))
         elif p.action == "reask":
@@ -186,8 +189,7 @@ class U2RAgent:
         if self.queue:
             p = self.queue.pop(0)
             if p.action == "type" and self.user_cannot_type:     # queued before the customer said so
-                p.action = "spell"
-                p.attempt["repair_channel"] = "spell_fallback"
+                p.action, p.attempt["repair_channel"] = resolve_action(p.slot, "type", can_type=False)
             self.pending = p
             return {"text": request(p.action, p.slot, p.attempt["hypothesis"] if p.attempt else ""),
                     "action": "normal" if p.action == "reask" else p.action, "slot": p.slot}

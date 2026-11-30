@@ -80,7 +80,8 @@ class U2R(Policy):
     def choose(self, ctx):
         if ctx.get("p_hat") is None:
             raise ValueError("U2R needs p_hat: pass --estimator")
-        actions = self.actions if ctx.get("can_type", True) else tuple(a for a in self.actions if a != "type")
+        allowed = ctx.get("actions") or ACTIONS        # slot / customer limits (config.allowed_actions)
+        actions = tuple(a for a in self.actions if a in allowed and (ctx.get("can_type", True) or a != "type"))
         costs = {a: c for a, c in self.expected_costs(ctx["p_hat"], ctx["slot_type"]).items() if a in actions}
         ctx["expected_costs"] = costs
         return min(costs, key=costs.get)

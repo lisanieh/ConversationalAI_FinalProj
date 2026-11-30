@@ -43,6 +43,36 @@ def slot_type(slot: str) -> str:
     return SLOT_TYPE.get(slot, "other")
 
 
+# Spelling letter by letter only makes sense for open-vocabulary strings. Nobody is
+# asked to spell "south" or "18:00", and in the midterm logs doing so broke values
+# that were already right (moderate -> moderit, 18:00 -> 1 800).
+SPELL_SLOT_TYPES = {"name", "email"}
+
+
+def can_spell(slot: str) -> bool:
+    return slot_type(slot) in SPELL_SLOT_TYPES
+
+
+def allowed_actions(slot: str, can_type: bool = True) -> tuple[str, ...]:
+    """The repair actions that may be used for this slot (and this customer)."""
+    return tuple(a for a in ACTIONS
+                 if not (a == "spell" and not can_spell(slot)) and not (a == "type" and not can_type))
+
+
+def resolve_action(slot: str, action: str, can_type: bool = True) -> tuple[str, str]:
+    """Map a requested action onto one that is allowed: (action, repair_channel).
+
+    spell on a slot that is not spelled          -> confirm  ("spell->confirm")
+    type for a customer who cannot type          -> spell    ("spell_fallback"),
+                                                    or confirm ("confirm_fallback") if not spellable
+    """
+    if action == "type" and not can_type:
+        return ("spell", "spell_fallback") if can_spell(slot) else ("confirm", "confirm_fallback")
+    if action == "spell" and not can_spell(slot):
+        return "confirm", "spell->confirm"
+    return action, action
+
+
 # Whisper features of the slot error estimator (the audio part computes them).
 NUM_FEATURES = ["min_logprob", "mean_logprob", "agreement",
                 "no_speech_prob", "compression_ratio", "snr_est"]
