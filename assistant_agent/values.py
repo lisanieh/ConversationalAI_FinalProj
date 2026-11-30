@@ -53,6 +53,22 @@ def normalize(s: str | None) -> str:
     return " ".join(s.split())
 
 
+_COUNT_NOUN = r"(?=\s+(?:people|persons|guests|adults|of us|nights?|days?|rooms?)\b)"
+_COUNT_HOMOPHONES = [(re.compile(r"\b(?:for|fore)\b" + _COUNT_NOUN), "four"),
+                     (re.compile(r"\b(?:to|too)\b" + _COUNT_NOUN), "two"),
+                     (re.compile(r"\bwon\b" + _COUNT_NOUN), "one"),
+                     (re.compile(r"\bate\b" + _COUNT_NOUN), "eight")]
+
+
+def fix_count_homophones(text: str) -> str:
+    """Whisper writes "Four people." as "For people." (smoke 7431532). Before a count
+    noun only, read for/to/won/ate as the number: 'for people' -> 'four people'.
+    'a table for 4 people' is left alone (the next word is not the noun)."""
+    for rx, word in _COUNT_HOMOPHONES:
+        text = rx.sub(word, text)
+    return text
+
+
 def words_to_int(text: str) -> int | None:
     """First number in the text: '3', 'three', 'twenty one', 'twenty-one'."""
     m = re.search(r"\d+", text)

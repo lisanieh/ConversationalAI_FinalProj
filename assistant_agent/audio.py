@@ -148,24 +148,42 @@ class WhisperASR(_Shared):
         self.model = whisper.load_model(model, device=self.device)
         self.K, self.T = K, sample_temperature
 
-    def recognize(self, audio, seed: int = 0) -> dict:
+    def recognize(self, audio, seed: int = 0, prompt: str | None = None) -> dict:
+        """``prompt`` is Whisper's initial_prompt: text it treats as what came just
+        before, so it copies its style (used for spelling turns, see SPELL_PROMPT)."""
         import numpy as np
         import torch
         w, fp16 = self.whisper, self.device == "cuda"
         audio = np.asarray(audio, dtype=np.float32)
         res = self.model.transcribe(audio, language="en", temperature=0.0, word_timestamps=True,
-                                    condition_on_previous_text=False, fp16=fp16)
+                                    condition_on_previous_text=False, fp16=fp16, initial_prompt=prompt)
         segs = res.get("segments") or []
         words = [(wd["word"].strip(), float(wd["probability"])) for s in segs for wd in s.get("words", [])
                  if wd["word"].strip()]
         torch.manual_seed(seed)                     # reproducible sampled transcripts
         mel = w.log_mel_spectrogram(w.pad_or_trim(audio), n_mels=self.model.dims.n_mels).to(self.model.device)
-        opts = w.DecodingOptions(language="en", temperature=self.T, without_timestamps=True, fp16=fp16)
+        opts = w.DecodingOptions(language="en", temperature=self.T, without_timestamps=True, fp16=fp16,
+                                 prompt=prompt)       # the K samples see the same prompt
         samples = [w.decode(self.model, mel, opts).text.strip() for _ in range(self.K)]
         return {"text": res["text"].strip(), "words": words, "samples": samples,
                 "no_speech_prob": max((s["no_speech_prob"] for s in segs), default=0.0),
                 "compression_ratio": max((s["compression_ratio"] for s in segs), default=1.0),
                 "avg_logprob": min((s["avg_logprob"] for s in segs), default=0.0)}
+
+
+# --------------------------------------------------------------- spelling prompt
+# Without a prompt Whisper glues spelled letters back into words and reads letter
+# pairs as numbers (smoke 7431532: 'K. A. M. A. T. H.' -> 'KAM-88', 'K. at. G.' ->
+# 'kiatg', 'O. O.' -> 'O'). An initial_prompt written the way the customer spells
+# (robot_customer.speech_text.spell_out: one letter per unit, "dot", "at", double
+# letters kept) makes Whisper keep that style. The examples are made-up names that
+# are not in the goals, so the prompt cannot leak an answer. It is only used when the
+# AGENT asked for spelling (pkg.assistant_action == "spell"), which the agent knows.
+SPELL_PROMPT = ("Spelled letter by letter. "
+                "Z. E. B, space, Q. U. I. L. L. "
+                "Z. E. B. dot. Q. U. I. L. L. at. G. M. A. I. L. dot. com. "
+                "Y. O. X. at. Y. A. H. O. O. dot. com. "
+                "V. E. X. A. T. H. 2. 7. at. O. U. T. L. O. O. K. dot. com.")
 
 
 # --------------------------------------------------------------- channel
@@ -174,7 +192,8 @@ class AudioChannel:
 
     def __init__(self, tts: KokoroTTS, asr: WhisperASR, mixer: NoiseMixer | None,
                  condition: str = "clean", snr_db: float | None = None, seed: int = 0,
-                 save_dir: str | Path | None = None):
+                 save_dir: str | Path | None = None, spell_prompt: str | None = SPELL_PROMPT):
+        self.spell_prompt = spell_prompt               # None: no prompt (the old behaviour)
         if condition != "clean" and mixer is None:
             raise ValueError(f"condition {condition!r} needs a NoiseMixer (MUSAN)")
         self.tts, self.asr, self.mixer = tts, asr, mixer
@@ -207,8 +226,10 @@ class AudioChannel:
             p.parent.mkdir(parents=True, exist_ok=True)
             sf.write(p, mixed, SAMPLE_RATE, subtype="PCM_16")
         snr_est = self.mixer.blind_snr(mixed) if self.mixer else _load_script("mix_musan").estimate_blind_snr(mixed)
-        a = self.asr.recognize(mixed, seed=self.rng.randrange(2**31))
-        self.last = {"musan_source": src, "snr_est": snr_est, "avg_logprob": a["avg_logprob"]}
+        prompt = self.spell_prompt if getattr(pkg, "assistant_action", None) == "spell" else None
+        a = self.asr.recognize(mixed, seed=self.rng.randrange(2**31), prompt=prompt)
+        self.last = {"musan_source": src, "snr_est": snr_est, "avg_logprob": a["avg_logprob"],
+                     "spell_prompt": prompt is not None}
         return Heard(text=a["text"], turn=pkg.turn, words=a["words"], samples=a["samples"],
                      no_speech_prob=a["no_speech_prob"], compression_ratio=a["compression_ratio"],
                      snr_est=snr_est)

@@ -20,7 +20,8 @@ from robot_customer.goal_builder import AREAS, DAYS, FOODS, PRICE_RANGES
 from .config import ALL_SLOTS, DOMAINS
 from .llm import parse_json
 from .prompts import EXTRACT_PROMPT
-from .values import DIGIT_WORDS, DONTCARE, DONTCARE_RE, canonical, digits_from, spoken_email_to_written
+from .values import (DIGIT_WORDS, DONTCARE, DONTCARE_RE, canonical, digits_from, fix_count_homophones,
+                     spoken_email_to_written)
 
 _NUM = r"(\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
 _EMAIL_RE = re.compile(r"[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}")
@@ -117,6 +118,7 @@ class RuleExtractor:
             out["day"] = day
 
         # Numbers only with a clear unit, or when that slot was asked.
+        low = fix_count_homophones(low)                     # 'for people' -> 'four people'
         m = re.search(_NUM + r"\s+(?:people|persons|guests|of us|adults)", low)
         if m:
             out["people"] = m.group(1)
@@ -198,4 +200,12 @@ class LLMExtractor:
             if theirs and ours and theirs != ours and theirs.endswith(ours):
                 slots["email"] = rule_vals["email"]
                 self.filled_from_rules = "email"
+        # A count that is not a number ('people' from "For people.") is not a value;
+        # the rules read the whole turn and know the for/four homophone.
+        for k in ("people", "stay"):
+            if k in slots and not canonical(k, slots[k]).isdigit():
+                _, rule_vals = self.fallback.extract(text, k, domain)
+                if rule_vals.get(k) and canonical(k, rule_vals[k]).isdigit():
+                    slots[k] = rule_vals[k]
+                    self.filled_from_rules = k
         return dom, slots
