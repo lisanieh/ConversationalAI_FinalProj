@@ -213,6 +213,26 @@ class TestLLMExtractor(unittest.TestCase):
             SimpleNamespace(mode="speech", audio_file="a.wav", turn=1, assistant_action="spell"))
         self.assertIsNone(asr.prompts[-1])                                # switch it off
 
+    def test_clean_check_7433107_fixes(self):
+        """Run 7433107: Whisper drops one of two spelled 'O's ('Y. A. H. O.'), trailing
+        pleasantries and hyphens got glued in, 'for' inside a phone number, 'single'/'night'."""
+        from assistant_agent.repair import decode_spelled
+        self.assertEqual(decode_spelled("T. S. A. N. D. O. V. A. L. at. Y. A. H. O. dot. com.", "email"),
+                         "tsandoval@yahoo.com")
+        self.assertEqual(decode_spelled("A. R. O. M. A. N. at. O. U. T. L. O. K. dot. com.", "email"),
+                         "aroman@outlook.com")
+        self.assertEqual(canonical("email", "x@acme.com"), "x@acme.com")         # not a common domain
+        self.assertEqual(canonical("email", "x@gmial.com"), "x@gmail.com")       # a swap is one edit
+        self.assertEqual(decode_spelled("T. A. M. M. Y. space, S. M. I. T. H. Thank you very much.", "name"),
+                         "tammy smith")
+        self.assertEqual(decode_spelled("Y. O. U. N. G", "name"), "young")       # a lone 'you' is kept
+        self.assertEqual(decode_spelled("C-H-A-R-M-O-N- at. G-M-A-I-L dot com.", "email"), "charmon@gmail.com")
+        self.assertEqual(canonical("phone", "600 for 976113"), "600 497 6113")
+        self.assertEqual(canonical("phone", "404 555 1234"), "404 555 1234")
+        self.assertEqual(canonical("people", "single"), "1")
+        self.assertEqual(canonical("stay", "night"), "1")
+        self.assertEqual(canonical("stay", "3 nights"), "3")
+
     def test_for_people_homophone(self):
         """Smoke 7431532: "Four people." -> Whisper "For people." -> LLM people='people'."""
         from assistant_agent import LLMExtractor

@@ -21,7 +21,7 @@ import re
 from robot_customer.goal_builder import AREAS, DAYS, HOTEL_TYPES, PRICE_RANGES
 
 from .extract import FOOD_TERMS
-from .values import DIGIT_WORDS, canonical, display, format_phone
+from .values import DIGIT_WORDS, canonical, display, edit_distance, format_phone
 
 # Slots whose answer comes from a closed list. A typed answer is snapped to the
 # nearest option, the way a form's autocomplete or dropdown would.
@@ -84,19 +84,9 @@ _SYMBOLS = {"dot": ".", "period": ".", "point": ".", "at": "@", "dash": "-", "hy
 _SPELL_DIGITS = {k: v for k, v in DIGIT_WORDS.items() if k not in ("o",)}
 _FILLER = {"its", "it's", "is", "that", "the", "and", "my", "letter", "letters", "spelled",
            "capital", "sorry", "okay", "ok", "sure", "yes", "um", "uh"}
+_CLOSING_RE = re.compile(r"\b(?:thank you|thanks)(?: (?:very|so) much)?\b|\bthat's (?:it|all)\b|\bplease\b")
 _EMAIL_RE = re.compile(r"[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}")
 CANNOT_TYPE_RE = re.compile(r"\b(can'?t|cannot|can not|unable to|not able to)\s+(type|text)\b|\bdriving\b", re.I)
-
-
-def edit_distance(a: str, b: str) -> int:
-    """Levenshtein distance where swapping two neighbouring letters counts as one edit."""
-    d = [[i + j if i * j == 0 else 0 for j in range(len(b) + 1)] for i in range(len(a) + 1)]
-    for i in range(1, len(a) + 1):
-        for j in range(1, len(b) + 1):
-            d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] != b[j - 1]))
-            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
-                d[i][j] = min(d[i][j], d[i - 2][j - 2] + 1)
-    return d[-1][-1]
 
 
 def decode_typed(text: str, slot: str) -> str:
@@ -135,7 +125,10 @@ def decode_spelled(text: str, slot: str) -> str:
     words = []
     # Whisper joins spelled units with hyphens ('V-A-R-U-N', 'B-AT-O-U-T'); a real hyphen
     # is said as "dash", so every hyphen between letters/digits is just a separator.
-    low = re.sub(r"(?<=[a-z0-9])-(?=[a-z0-9])", " ", low)
+    low = re.sub(r"(?<=[a-z0-9])-(?=[a-z0-9])", " ", low).replace("-", " ")   # 'C-H-A-R-M-O-N- at'
+    # A closing pleasantry after the letters ('S. M. I. T. H. Thank you very much.') is
+    # not part of the value. Only whole phrases: a lone "you" may be the letter U.
+    low = _CLOSING_RE.sub(" ", low)
     if slot == "email":
         # A literal '.' inside an address ('stephanie.g', 'gmail.com') is part of the value.
         # Only 'V.A.R' (single letter on both sides) or a '.' next to a space is a pause.
