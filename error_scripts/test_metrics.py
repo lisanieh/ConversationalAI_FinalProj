@@ -84,7 +84,16 @@ def test_episode_metrics():
     r = em.per_dialogue(turns, goal).iloc[0]
     assert r.task_success == 1 and r.jga == 0.5 and r.wrong_commit_rate == 0.5
     assert r.first_error_turn == 0 and r.effort_s == 12
-    km = em.km_survival([0, None, 3], [5, 5, 5])
+    # an extra slot the user never asked for: task still succeeds, but JGA on that turn fails
+    extra = turns.copy()
+    extra.at[1, "belief_state"] = {"people": "4", "day": "monday", "type": "hotel"}
+    r = em.per_dialogue(extra, goal).iloc[0]
+    assert r.task_success == 1 and r.jga == 0.0
+    # a goal slot missing at the end: task fails
+    short = turns.copy()
+    short.at[1, "belief_state"] = {"people": "4"}
+    assert em.per_dialogue(short, goal).iloc[0].task_success == 0
+    km =em.km_survival([0, None, 3], [5, 5, 5])
     assert abs(km.survival.iloc[-1] - (2 / 3) * (1 / 2)) < 1e-9
 
 

@@ -53,5 +53,5 @@ done
 echo
 echo "Done. Pipeline env: $ENV   (vLLM: shared course env)"
 echo "MUSAN (11 GB) if not there yet:"
-echo "  cd $SCR && wget https://www.openslr.org/resources/17/musan.tar.gz && tar xzf musan.tar.gz"
+echo "  cd $SCR && curl -L -C - -o musan.tar.gz https://www.openslr.org/resources/17/musan.tar.gz && tar xzf musan.tar.gz   (-C -: resumes)"
 echo "  ln -sfn $SCR/musan $(pwd)/datasets/musan"
