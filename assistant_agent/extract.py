@@ -208,4 +208,6 @@ class LLMExtractor:
                 if rule_vals.get(k) and canonical(k, rule_vals[k]).isdigit():
                     slots[k] = rule_vals[k]
                     self.filled_from_rules = k
+                else:            # 'weekend trip', 'few nights', 'next tuesday': no count given,
+                    del slots[k]  # so leave the slot open and let the agent ask for it
         return dom, slots

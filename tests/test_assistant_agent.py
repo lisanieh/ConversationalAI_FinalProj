@@ -233,6 +233,17 @@ class TestLLMExtractor(unittest.TestCase):
         self.assertEqual(canonical("stay", "night"), "1")
         self.assertEqual(canonical("stay", "3 nights"), "3")
 
+    def test_fit_7435332_fixes(self):
+        """Fit run: Whisper's '5.30 p.m.' reached canonical as '5 30 p m' and stayed unparsed;
+        the goal time '10:15' was read as 22:15; 'gastropub style'; stay='weekend trip'."""
+        for s, want in [("5 30 p m", "17:30"), ("10 15 a m", "10:15"), ("1230 p m", "12:30"),
+                        ("10:15", "10:15"), ("7:30", "19:30"), ("ten fifteen", "10:15")]:
+            self.assertEqual(canonical("time", s), want, s)
+        self.assertEqual(canonical("food", "gastropub style"), "gastropub")
+        from assistant_agent import LLMExtractor
+        ex = LLMExtractor(self.FakeLLM('{"domain": "hotel", "slots": {"stay": "weekend trip", "day": "friday"}}'))
+        self.assertEqual(ex.extract("A weekend trip from Friday.", asked_slot="day")[1], {"day": "friday"})
+
     def test_for_people_homophone(self):
         """Smoke 7431532: "Four people." -> Whisper "For people." -> LLM people='people'."""
         from assistant_agent import LLMExtractor
