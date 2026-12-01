@@ -105,8 +105,8 @@ def _minutes_from_words(toks: list[str]) -> int:
 def parse_time(text: str) -> str | None:
     """'19:30', '7:30 pm', 'seven thirty p m', 'half past seven' -> 'HH:MM'.
 
-    A time with no am/pm and an hour of 1-10 is read as p.m.: booking times in
-    MultiWOZ run from late morning to evening ("7:30" means 19:30).
+    A time with no am/pm and an hour of 1-9 is read as p.m.: booking times in
+    MultiWOZ run from late morning to evening ("7:30" means 19:30, "10:15" is 10:15).
     """
     s = text.lower().replace("p.m.", "pm").replace("a.m.", "am")
     s = re.sub(r"\b([ap])\s+m\b", r"\1m", s)
@@ -114,7 +114,8 @@ def parse_time(text: str) -> str | None:
     suffix = re.search(r"\b(am|pm)\b", s)
     suffix = suffix.group(1) if suffix else None
 
-    m = (re.search(r"\b(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)\b", s) or re.search(r"\b(\d{1,2})[:.](\d{2})\b", s)
+    # '5:30 pm', '5 30 pm' / '10 15 am' (Whisper's "5.30 p.m." after punctuation is stripped), '1230 pm'
+    m = (re.search(r"\b(\d{1,2})(?:[:. ]?(\d{2}))?\s*(am|pm)\b", s) or re.search(r"\b(\d{1,2})[:.](\d{2})\b", s)
          or re.fullmatch(r"\s*(\d{1,2})(\d{2})\s*", s))          # spelled digits: '1830'
     if m:
         hour, minute = int(m.group(1)), int(m.group(2) or 0)
@@ -141,7 +142,7 @@ def parse_time(text: str) -> str | None:
         hour += 12
     elif suffix == "am" and hour == 12:
         hour = 0
-    elif suffix is None and 1 <= hour <= 10:
+    elif suffix is None and 1 <= hour <= 9:          # '10:15' stays 10:15 (goal times run 10:15-18:45)
         hour += 12
     return f"{hour:02d}:{minute:02d}"
 
@@ -282,7 +283,7 @@ def canonical(slot: str, value: str | None) -> str:
         n = re.sub(r"\bguest house\b", "guesthouse", n)
         return _find_term(n, ["guesthouse"] + [t for t in HOTEL_TYPES if t != "guesthouse"]) or n
     if slot == "food":
-        return re.sub(r"\s*\b(food|cuisine)\b", "", n).strip()
+        return re.sub(r"\s*\b(food|cuisine|style)\b", "", n).strip()       # 'gastropub style'
     return n
 
 
