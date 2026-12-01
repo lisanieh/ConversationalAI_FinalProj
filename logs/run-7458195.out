@@ -1,0 +1,72 @@
+---------------------------------------
+Begin Slurm Prolog: Dec-01-2026 13:09:02
+Job ID:    7458195
+User ID:   fgao76
+Account:   ece
+Job name:  u2r-run
+Partition: coe-gpu
+QOS:       coe-ice
+---------------------------------------
+== Tue Dec  1 01:13:28 PM EST 2026  node=atl1-1-03-011-28-0.pace.gatech.edu  job=7458195  env=/home/hice1/fgao76/scratch/envs/u2r
+GPU 0: NVIDIA H100 80GB HBM3 (UUID: GPU-5092ac12-5023-716f-52df-324834762b02)
+== vLLM meta-llama/Llama-3.1-8B-Instruct on :38195 (gpu util 0.38, HF_HOME=/storage/ice1/0/4/lheck6/CS6604_ECE6256/hf_cache)
+   ready
+== vLLM Qwen/Qwen2.5-7B-Instruct on :58195 (gpu util 0.38, HF_HOME=/home/hice1/fgao76/scratch/hf)
+   ready
+WARNING: Defaulting repo_id to hexgrad/Kokoro-82M. Pass repo_id='hexgrad/Kokoro-82M' to suppress this warning.
+/home/hice1/fgao76/scratch/envs/u2r/lib/python3.11/site-packages/torch/nn/modules/rnn.py:1011: UserWarning: dropout option adds dropout after all but last recurrent layer, so non-zero dropout expects num_layers greater than 1, but got dropout=0.2 and num_layers=1
+  super().__init__("LSTM", *args, **kwargs)
+/home/hice1/fgao76/scratch/envs/u2r/lib/python3.11/site-packages/torch/nn/utils/weight_norm.py:145: FutureWarning: `torch.nn.utils.weight_norm` is deprecated in favor of `torch.nn.utils.parametrizations.weight_norm`.
+  WeightNorm.apply(module, name, dim)
+/home/hice1/fgao76/scratch/envs/u2r/lib/python3.11/site-packages/torch/jit/_script.py:1491: FutureWarning: `torch.jit.script` is deprecated. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+WARNING: Defaulting repo_id to hexgrad/Kokoro-82M. Pass repo_id='hexgrad/Kokoro-82M' to suppress this warning.
+/home/hice1/fgao76/scratch/envs/u2r/lib/python3.11/site-packages/torch/nn/modules/rnn.py:1011: UserWarning: dropout option adds dropout after all but last recurrent layer, so non-zero dropout expects num_layers greater than 1, but got dropout=0.2 and num_layers=1
+  super().__init__("LSTM", *args, **kwargs)
+/home/hice1/fgao76/scratch/envs/u2r/lib/python3.11/site-packages/torch/nn/utils/weight_norm.py:145: FutureWarning: `torch.nn.utils.weight_norm` is deprecated in favor of `torch.nn.utils.parametrizations.weight_norm`.
+  WeightNorm.apply(module, name, dim)
+
+condition    policy            success  wrong/dlg  repair s/dlg
+sidetalk:10  typed                 86%       0.16          77.5
+sidetalk:10  accept                38%       0.96           0.0
+sidetalk:10  confirm               68%       0.32          61.7
+sidetalk:10  spell                 46%       0.78          60.4
+sidetalk:10  type                  74%       0.20         133.1
+sidetalk:10  threshold:-0.5        70%       0.44          33.7
+sidetalk:10  threshold-confirm:-0.5      62%       0.54          16.9
+sidetalk:10  phat-confirm:0.2      62%       0.50          18.7
+sidetalk:10  u2r                   46%       0.70          17.4
+sidetalk:10  u2r-notype            40%       0.88          14.4
+sidetalk:10  u2r:30                46%       0.78          10.7
+sidetalk:10  u2r:120               70%       0.36          25.5
+sidetalk:5   typed                 86%       0.24          77.2
+sidetalk:5   accept                26%       1.06           0.0
+sidetalk:5   confirm               60%       0.52          63.0
+sidetalk:5   spell                 26%       1.18          60.3
+sidetalk:5   type                  80%       0.28         136.3
+sidetalk:5   threshold:-0.5        56%       0.52          37.8
+sidetalk:5   threshold-confirm:-0.5      50%       0.70          21.1
+sidetalk:5   phat-confirm:0.2      50%       0.70          22.3
+sidetalk:5   u2r                   40%       0.78          19.9
+sidetalk:5   u2r-notype            32%       1.02          14.4
+sidetalk:5   u2r:30                40%       0.86          11.3
+sidetalk:5   u2r:120               46%       0.64          30.8
+
+Logs: logs/eval_s2_side/ (attempts, dialogues); error_scripts input: logs/eval_s2_side/for_eval/
+
+real	175m52.694s
+user	145m1.720s
+sys	1m33.454s
+== done: logs/eval_s2_side
+---------------------------------------
+Begin Slurm Epilog: Dec-01-2026 16:16:45
+Job ID:        7458195
+User ID:       fgao76
+Account:       ece
+Job name:      u2r-run
+Resources:     cpu=8,gres/gpu:h100=1,mem=64G,node=1
+Rsrc Used:     cput=1-01:02:08,vmem=0,walltime=03:07:46,mem=26566964K,energy_used=0
+Partition:     coe-gpu
+QOS:           coe-ice
+Nodes:         atl1-1-03-011-28-0
+---------------------------------------
