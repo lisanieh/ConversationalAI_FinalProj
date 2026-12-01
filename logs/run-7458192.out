@@ -1,0 +1,72 @@
+---------------------------------------
+Begin Slurm Prolog: Dec-01-2026 10:11:39
+Job ID:    7458192
+User ID:   fgao76
+Account:   ece
+Job name:  u2r-run
+Partition: coe-gpu
+QOS:       coe-ice
+---------------------------------------
+== Tue Dec  1 10:15:50 AM EST 2026  node=atl1-1-03-010-20-0.pace.gatech.edu  job=7458192  env=/home/hice1/fgao76/scratch/envs/u2r
+GPU 0: NVIDIA H100 80GB HBM3 (UUID: GPU-2863ec89-3b57-b749-df3f-fef989c871de)
+== vLLM meta-llama/Llama-3.1-8B-Instruct on :38192 (gpu util 0.38, HF_HOME=/storage/ice1/0/4/lheck6/CS6604_ECE6256/hf_cache)
+   ready
+== vLLM Qwen/Qwen2.5-7B-Instruct on :58192 (gpu util 0.38, HF_HOME=/home/hice1/fgao76/scratch/hf)
+   ready
+WARNING: Defaulting repo_id to hexgrad/Kokoro-82M. Pass repo_id='hexgrad/Kokoro-82M' to suppress this warning.
+/home/hice1/fgao76/scratch/envs/u2r/lib/python3.11/site-packages/torch/nn/modules/rnn.py:1011: UserWarning: dropout option adds dropout after all but last recurrent layer, so non-zero dropout expects num_layers greater than 1, but got dropout=0.2 and num_layers=1
+  super().__init__("LSTM", *args, **kwargs)
+/home/hice1/fgao76/scratch/envs/u2r/lib/python3.11/site-packages/torch/nn/utils/weight_norm.py:145: FutureWarning: `torch.nn.utils.weight_norm` is deprecated in favor of `torch.nn.utils.parametrizations.weight_norm`.
+  WeightNorm.apply(module, name, dim)
+/home/hice1/fgao76/scratch/envs/u2r/lib/python3.11/site-packages/torch/jit/_script.py:1491: FutureWarning: `torch.jit.script` is deprecated. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+WARNING: Defaulting repo_id to hexgrad/Kokoro-82M. Pass repo_id='hexgrad/Kokoro-82M' to suppress this warning.
+/home/hice1/fgao76/scratch/envs/u2r/lib/python3.11/site-packages/torch/nn/modules/rnn.py:1011: UserWarning: dropout option adds dropout after all but last recurrent layer, so non-zero dropout expects num_layers greater than 1, but got dropout=0.2 and num_layers=1
+  super().__init__("LSTM", *args, **kwargs)
+/home/hice1/fgao76/scratch/envs/u2r/lib/python3.11/site-packages/torch/nn/utils/weight_norm.py:145: FutureWarning: `torch.nn.utils.weight_norm` is deprecated in favor of `torch.nn.utils.parametrizations.weight_norm`.
+  WeightNorm.apply(module, name, dim)
+
+condition    policy            success  wrong/dlg  repair s/dlg
+music:10     typed                 84%       0.16          76.2
+music:10     accept                24%       1.00           0.0
+music:10     confirm               74%       0.36          63.1
+music:10     spell                 52%       0.60          60.1
+music:10     type                  86%       0.18         138.9
+music:10     threshold:-0.5        52%       0.64          21.3
+music:10     threshold-confirm:-0.5      46%       0.70          12.7
+music:10     phat-confirm:0.2      56%       0.50          19.0
+music:10     u2r                   52%       0.58          14.6
+music:10     u2r-notype            52%       0.60          12.4
+music:10     u2r:30                42%       0.72           8.6
+music:10     u2r:120               70%       0.36          22.5
+music:5      typed                 82%       0.20          76.4
+music:5      accept                34%       0.92           0.0
+music:5      confirm               70%       0.38          64.2
+music:5      spell                 30%       0.96          60.0
+music:5      type                  82%       0.22         138.1
+music:5      threshold:-0.5        60%       0.48          27.9
+music:5      threshold-confirm:-0.5      54%       0.66          17.5
+music:5      phat-confirm:0.2      62%       0.50          17.5
+music:5      u2r                   52%       0.60          16.2
+music:5      u2r-notype            48%       0.72          13.5
+music:5      u2r:30                42%       0.80           9.9
+music:5      u2r:120               62%       0.48          25.0
+
+Logs: logs/eval_s1_music/ (attempts, dialogues); error_scripts input: logs/eval_s1_music/for_eval/
+
+real	174m55.480s
+user	176m23.680s
+sys	0m39.862s
+== done: logs/eval_s1_music
+---------------------------------------
+Begin Slurm Epilog: Dec-01-2026 13:18:20
+Job ID:        7458192
+User ID:       fgao76
+Account:       ece
+Job name:      u2r-run
+Resources:     cpu=8,gres/gpu:h100=1,mem=64G,node=1
+Rsrc Used:     cput=1-00:53:52,vmem=0,walltime=03:06:44,mem=19229448K,energy_used=0
+Partition:     coe-gpu
+QOS:           coe-ice
+Nodes:         atl1-1-03-010-20-0
+---------------------------------------
