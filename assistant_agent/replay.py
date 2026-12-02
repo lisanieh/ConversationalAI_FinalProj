@@ -29,7 +29,7 @@ from .policies import ForcedFor, Fixed
 from .scoring import repair_seconds
 from .values import values_match
 
-MAX_BRANCH_TURNS = 6
+MAX_BRANCH_TURNS = 8      # spell -> read-back -> type -> read-back -> retype -> read-back
 
 
 def _branch(world, slot: str, action: str, pkg, max_turns: int = MAX_BRANCH_TURNS):

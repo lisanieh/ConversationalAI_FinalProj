@@ -140,7 +140,7 @@ def run_all(a, conditions, policies, builder, estimator, outcomes, effort, needs
                     llm = ChatLLM(a.agent_url, a.agent_model, seed=rs) if needs_llm else None
                     extractor = LLMExtractor(llm) if a.agent_extractor == "llm" else RuleExtractor()
                     agent = U2RAgent(make_policy(spec, outcomes), extractor, estimator, llm, ask_llm=a.ask_llm,
-                                     type_readback=a.type_readback)
+                                     type_readback=a.type_readback, spell_readback=a.spell_readback)
                     channel = make_channel(a.channel, cname, snr, rs, audio)
                     meta = {"run_id": logdir.name, "policy": spec, "condition": cname, "snr_db": snr,
                             "channel": a.channel, "seed": run_seed}
@@ -189,6 +189,8 @@ def main(argv=None):
                     help="chance each typo is caught before sending (0 = old per-character model)")
     ap.add_argument("--no-type-readback", dest="type_readback", action="store_false",
                     help="commit typed values without reading them back")
+    ap.add_argument("--no-spell-readback", dest="spell_readback", action="store_false",
+                    help="commit spelled values without reading them back (the fgao behaviour)")
     ap.add_argument("--max-turns", type=int, default=40)
     ap.add_argument("--effort", default=None, help="effort model JSON (python -m assistant_agent.effort)")
     # audio (--channel whisper)

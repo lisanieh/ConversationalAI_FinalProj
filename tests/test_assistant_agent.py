@@ -402,7 +402,7 @@ class TestAgentDialogues(unittest.TestCase):
         paths = [p.path for p in customer.packages]
         self.assertEqual(paths.count("cannot_type"), 1)              # TYPE is never asked again
         self.assertIn("spell", paths)
-        self.assertTrue(any(a["repair_channel"] == "spell_fallback" for a in agent.attempts))
+        self.assertTrue(any(a["repair_channel"].startswith("spell_fallback") for a in agent.attempts))
         rows, dlg = score_dialogue(agent, customer, {"policy": "type"})
         self.assertTrue(dlg["joint_goal_correct"])                   # spelling has no typos
 
@@ -449,7 +449,10 @@ class TestAgentDialogues(unittest.TestCase):
         att = agent.attempts[0]
         self.assertIsNone(att["committed_value"])
         self.assertEqual(att["repair_channel"], "confirm+recheck+spell")
-        agent.step(Heard("M. E. G. A. N. C. H. A. N. G. 5. 0. at. G. M. A. I. L. dot. com.", turn=4))
+        out = agent.step(Heard("M. E. G. A. N. C. H. A. N. G. 5. 0. at. G. M. A. I. L. dot. com.", turn=4))
+        self.assertEqual(out["action"], "confirm")                        # the spelling is read back
+        self.assertIn("meganchang50@gmail.com", out["text"])
+        agent.step(Heard("Yes, that's right.", turn=5))
         self.assertEqual(att["committed_value"], "meganchang50@gmail.com")
 
         agent = U2RAgent(make_policy("confirm"), RuleExtractor())        # correction confirmed
@@ -460,6 +463,35 @@ class TestAgentDialogues(unittest.TestCase):
         agent = U2RAgent(make_policy("confirm"), RuleExtractor())        # non-entity: taken directly
         self._drive_texts(agent, "day", ["On tuesday.", "No, it's thursday."])
         self.assertEqual(agent.attempts[0]["committed_value"], "thursday")
+
+    def test_spelled_value_is_read_back(self):
+        """Fit replays: spelling broke 14-21% of right names/emails ('D-E-N-N-I-S' -> 'dnnis').
+        The spelled value is read back; on "no" the agent switches to typing."""
+        agent = U2RAgent(make_policy("spell"), RuleExtractor())
+        outs = self._drive_texts(agent, "name", ["It's Dennis Boone.", "D. N. N. I. S. space B. O. O. N. E.",
+                                                 "No, that's not right."])
+        att = agent.attempts[0]
+        self.assertEqual(outs[1]["action"], "confirm")
+        self.assertIn("Dnnis Boone", outs[1]["text"])
+        self.assertEqual(outs[2]["action"], "type")                       # letters by voice failed
+        self.assertIsNone(att["committed_value"])
+        out = agent.step(Heard("Dennis Boone", mode="typed", turn=4))
+        self.assertEqual(out["action"], "confirm")                        # typed read-back
+        agent.step(Heard("Yes, that's right.", turn=5))
+        self.assertEqual(att["committed_value"], "dennis boone")
+        self.assertEqual(att["repair_channel"], "spell+readback+type+readback")
+
+        agent = U2RAgent(make_policy("spell"), RuleExtractor())          # cannot type: spell once more
+        agent.user_cannot_type = True
+        self._drive_texts(agent, "name", ["It's Dennis Boone.", "D. N. N. I. S. space B. O. O. N. E.",
+                                          "No.", "D. E. N. N. I. S. space B. O. O. N. E."])
+        att = agent.attempts[0]
+        self.assertEqual(att["committed_value"], "dennis boone")
+        self.assertEqual(att["repair_channel"], "spell+readback+respell")
+
+        agent = U2RAgent(make_policy("spell"), RuleExtractor(), spell_readback=False)   # ablation
+        self._drive_texts(agent, "name", ["It's Dennis Boone.", "D. N. N. I. S. space B. O. O. N. E."])
+        self.assertEqual(agent.attempts[0]["committed_value"], "dnnis boone")
 
     def test_only_name_and_email_are_spelled(self):
         for seed in range(10):

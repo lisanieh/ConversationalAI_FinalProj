@@ -18,6 +18,13 @@ Rules the agent follows:
   * One question per turn: several heard values queue their repairs.
   * Only name and email are ever spelled (config.SPELL_SLOT_TYPES). A SPELL
     choice for any other slot becomes CONFIRM (logged as ``spell->confirm``).
+  * A spelled value is read back before it is committed, like a typed one
+    (``spell_readback``). Whisper mishears single letters ('D-E-N-N-I-S' ->
+    'dnnis') and the fit replays showed spelling broke 14-21% of values that
+    were right; the read-back lets the customer catch that. On a "no" the
+    agent stops trusting letters by voice: it asks to type (with its own
+    read-back), or, if the customer cannot type, asks to spell once more and
+    commits that as heard.
   * "No" to a confirmation without a new value -> spell (name/email) or
     a plain re-ask (other slots). That follow-up is committed as it is heard.
   * "No, it's X" for name/email/phone: X was heard by the same recognizer, so
@@ -57,9 +64,10 @@ class Pending:
 class U2RAgent:
     def __init__(self, policy: Policy, extractor=None, estimator=None, llm=None,
                  ask_llm: bool = False, max_asks: int = 2, type_readback: bool = True,
-                 max_retypes: int = 1):
+                 max_retypes: int = 1, spell_readback: bool = True):
         self.policy, self.extractor = policy, extractor or RuleExtractor()
         self.type_readback, self.max_retypes = type_readback, max_retypes
+        self.spell_readback = spell_readback
         self.rules = RuleExtractor()
         self.estimator, self.llm, self.ask_llm, self.max_asks = estimator, llm, ask_llm, max_asks
         self.domain: str | None = None
@@ -178,7 +186,24 @@ class U2RAgent:
                 _, vals = self.rules.extract(heard.text, asked_slot=p.slot)
                 self._commit(att, canonical(p.slot, vals.get(p.slot)) or hyp)
         elif p.action == "spell":
-            self._commit(att, decode_spelled(heard.text, p.slot) or hyp)
+            spelled = decode_spelled(heard.text, p.slot) or hyp
+            if self.spell_readback and not att.get("spellback_done"):
+                att["spelled_value"], att["spellback_done"] = spelled, True
+                att["repair_channel"] += "+readback"
+                self.queue.insert(0, Pending(p.slot, "spellback", att))
+            else:                                     # second spelling (cannot type): take it as heard
+                self._commit(att, spelled)
+        elif p.action == "spellback":
+            spelled = att["spelled_value"]
+            verdict, _ = decode_confirm(heard.text, p.slot, spelled, self.rules)
+            if verdict == "yes":
+                self._commit(att, spelled)
+            elif not self.user_cannot_type:           # letters by voice failed: switch to typing
+                att["repair_channel"] += "+type"
+                self.queue.insert(0, Pending(p.slot, "type", att))
+            else:
+                att["repair_channel"] += "+respell"
+                self.queue.insert(0, Pending(p.slot, "spell", att))
         elif p.action == "confirm":
             verdict, value = decode_confirm(heard.text, p.slot, hyp, self.rules)
             if verdict == "yes":
@@ -244,9 +269,12 @@ class U2RAgent:
                      if p.attempt else "")
             if p.action == "recheck":
                 value = p.attempt["correction"]
+            if p.action == "spellback":
+                value = p.attempt["spelled_value"]
             label = {"reask": "normal", "readback": "confirm", "retype": "type",
-                     "recheck": "confirm"}.get(p.action, p.action)
-            return {"text": request(p.action, p.slot, value), "action": label, "slot": p.slot}
+                     "recheck": "confirm", "spellback": "confirm"}.get(p.action, p.action)
+            text = request("readback" if p.action == "spellback" else p.action, p.slot, value)
+            return {"text": text, "action": label, "slot": p.slot}
         if not self.turns:
             return self._ask_none(GREETING, "greet")
         if self.domain is None:

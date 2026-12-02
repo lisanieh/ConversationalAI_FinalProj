@@ -251,7 +251,8 @@ def canonical(slot: str, value: str | None) -> str:
     if slot == "email":
         if "@" not in low and re.search(r"\bat\b", low):
             low = spoken_email_to_written(low)
-        low = re.sub(r"(?<=\d)-(?=\d)", "", low)          # Whisper writes "fifty" / "five oh" as "5-0"
+        low = re.sub(r"(?<=\d)[-.'](?=\d)", "", low)     # "fifty" / "five oh" / "six one" as "5-0", "6.1", "5'4"
+        low = re.sub(r"^www\.", "", low)                  # 'www.ana.christensenatoutlook.com' 
         return snap_domain(restore_at(re.sub(r"\s+", "", low).strip(".")))
     if slot == "phone":
         d = digits_from(low)

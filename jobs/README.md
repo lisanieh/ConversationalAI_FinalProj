@@ -77,18 +77,19 @@ Check the printout. Calibration (ECE) should be small, AUROC well above 0.5, and
 
 ## 3. Eval phase (held-out music / side talk, every policy)
 
+The eval phase is the biggest run: 12 policies × 4 conditions × N goals per seed. Run one job per seed and noise type (6 jobs, about 3 h each):
+
 ```bash
 for s in 0 1 2; do
-  sbatch --export=ALL,PHASE=eval,N=50,SEEDS=$s,MODELS=models/fit,TAG=eval_s$s jobs/run_phase.sbatch
+  sbatch --export=ALL,PHASE=eval,N=50,SEEDS=$s,MODELS=models/fit,TAG=eval_s${s}_music,EXTRA="--conditions music:10 music:5" jobs/run_phase.sbatch
+  sbatch --export=ALL,PHASE=eval,N=50,SEEDS=$s,MODELS=models/fit,TAG=eval_s${s}_side,EXTRA="--conditions sidetalk:10 sidetalk:5" jobs/run_phase.sbatch
 done
 ```
-
-The eval phase is the biggest run: 12 policies × 4 conditions × N goals per seed. If one job hits the time limit, split it further with `EXTRA="--conditions music:10 music:5"` or `EXTRA="--policies u2r accept spell type"`.
 
 ## 4. Merge and evaluate
 
 ```bash
-python -m assistant_agent.export logs/eval_s0 logs/eval_s1 logs/eval_s2 --out logs/eval_all
+python -m assistant_agent.export logs/eval_s*_music logs/eval_s*_side --out logs/eval_all
 cd error_scripts
 python evaluate.py --turns ../logs/eval_all/eval_turns.jsonl --goals ../logs/eval_all/goals.json \
        --slots ../logs/eval_all/eval_slots.jsonl --out ../results
