@@ -1,0 +1,5 @@
+condition,score,error_type,n_pos,auroc
+music_5,p_hat,deletion,66,0.835075002516863
+music_5,p_hat,extraction,52,0.9338103756708407
+music_5,p_hat,insertion,20,0.9922923588039867
+music_5,p_hat,substitution,160,0.9687915282392027

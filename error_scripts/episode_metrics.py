@@ -32,6 +32,12 @@ def _state_match(pred: dict, gold: dict) -> bool:
     return all(k in pred and k in gold and _eq(pred[k], gold[k]) for k in keys)
 
 
+def _goal_met(pred: dict, goal: dict) -> bool:
+    """Every slot of the user's goal is in the state with the right value.
+    Extra slots the user never asked for do not fail the task (they still fail JGA)."""
+    return all(k in pred and _eq(pred[k], v) for k, v in goal.items())
+
+
 def _has_wrong(pred: dict, gold_full: dict) -> bool:
     """Whether any slot value in the state disagrees with the full goal (wrong, not merely unfilled)."""
     return any(k in gold_full and not _eq(v, gold_full[k]) for k, v in pred.items()) or \
@@ -59,7 +65,7 @@ def per_dialogue(turns: pd.DataFrame, goals: dict) -> pd.DataFrame:
         out.append({
             "dialogue_id": did, "seed": key[1], "condition": key[2], "policy": key[3],
             "n_turns": len(g),
-            "task_success": int(_state_match(last.belief_state, goal)),   # final state exactly matches the full goal
+            "task_success": int(_goal_met(last.belief_state, goal)),      # every goal slot right at the end (extras allowed)
             "jga": jga,
             "wrong_commit_rate": n_wrong / n_commit if n_commit else 0.0,
             "n_commits": n_commit,

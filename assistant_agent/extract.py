@@ -20,12 +20,24 @@ from robot_customer.goal_builder import AREAS, DAYS, FOODS, PRICE_RANGES
 from .config import ALL_SLOTS, DOMAINS
 from .llm import parse_json
 from .prompts import EXTRACT_PROMPT
-from .values import DIGIT_WORDS, DONTCARE, DONTCARE_RE, digits_from
+from .values import (DIGIT_WORDS, DONTCARE, DONTCARE_RE, canonical, digits_from, fix_count_homophones,
+                     spoken_email_to_written)
 
 _NUM = r"(\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
 _EMAIL_RE = re.compile(r"[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}")
 _SPOKEN_EMAIL_RE = re.compile(r"\b([a-z0-9]+(?:\s+(?:dot|dash|underscore|plus|[a-z0-9]+))*"
                               r"\s+at\s+[a-z0-9]+(?:\s+dot\s+[a-z]+)+)\b")
+_EMAIL_LEAD = re.compile(r"^.*\b(?:e-?mail(?: address)?(?: is|'s)?|it's|it is|that's|that is|sure|yes|okay|ok)\b[\s,:]*")
+
+
+def _email_answer(low: str) -> str | None:
+    """An email in an answer to 'what is your email?', in any mix Whisper writes:
+    'varun.k at gmail.com', 'megan chang 50 at gmail dot com', 'meganchang50@gmail.com'."""
+    s = _EMAIL_LEAD.sub("", low.strip(), count=1)
+    m = _EMAIL_RE.search(spoken_email_to_written(s))
+    return m.group().strip(".") if m else None
+
+
 _TIME_RE = re.compile(r"\b(\d{1,2}(?:[:.]\d{2})?\s*(?:[ap]\.?\s?m\b\.?)?|\d{1,2}[:.]\d{2})|"
                       r"\b((?:half|quarter) (?:past|to) [a-z]+|noon|midday)\b|"
                       r"\b((?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
@@ -106,6 +118,7 @@ class RuleExtractor:
             out["day"] = day
 
         # Numbers only with a clear unit, or when that slot was asked.
+        low = fix_count_homophones(low)                     # 'for people' -> 'four people'
         m = re.search(_NUM + r"\s+(?:people|persons|guests|of us|adults)", low)
         if m:
             out["people"] = m.group(1)
@@ -123,12 +136,12 @@ class RuleExtractor:
 
         # Contact details.
         m = _EMAIL_RE.search(low)
-        if m:
+        if asked_slot == "email":
+            e = _email_answer(low)
+            if e:
+                out["email"] = e
+        elif m:
             out["email"] = m.group().strip(".")
-        elif asked_slot == "email":
-            m = _SPOKEN_EMAIL_RE.search(low)
-            if m:
-                out["email"] = m.group(1)
         span = _digit_span(low)
         if span and len(digits_from(span)) >= 7 and (asked_slot == "phone" or re.search(r"\d{3}\D{0,2}\d{3}\D{0,2}\d{4}", low)):
             out["phone"] = span
@@ -151,6 +164,7 @@ class LLMExtractor:
     def __init__(self, llm, fallback: RuleExtractor | None = None):
         self.llm, self.fallback = llm, fallback or RuleExtractor()
         self.last_raw: str | None = None
+        self.filled_from_rules: str | None = None     # the asked slot, if the rules supplied it
 
     def messages(self, text: str, asked_slot: str | None, domain: str | None) -> list[dict]:
         system = EXTRACT_PROMPT.format(slots=", ".join(ALL_SLOTS), domain=domain or "unknown",
@@ -160,6 +174,7 @@ class LLMExtractor:
 
     def extract(self, text: str, asked_slot: str | None = None,
                 domain: str | None = None) -> tuple[str | None, dict]:
+        self.filled_from_rules = None
         self.last_raw = self.llm.chat(self.messages(text, asked_slot, domain), max_tokens=150)
         out = parse_json(self.last_raw)
         if not isinstance(out.get("slots"), dict):          # not the JSON we asked for
@@ -168,4 +183,31 @@ class LLMExtractor:
         dom = dom.lower() if isinstance(dom, str) and dom.lower() in DOMAINS else None
         slots = {k: str(v).strip() for k, v in (out.get("slots") or {}).items()
                  if k in ALL_SLOTS and v not in (None, "", "none", "null")}
+        # Valid JSON can still drop the slot that was just asked (a bare "377 963 1537."
+        # came back as {}). The rules are good at the asked slot, so fill it from them.
+        if asked_slot and asked_slot not in slots:
+            rule_dom, rule_vals = self.fallback.extract(text, asked_slot, domain)
+            if rule_vals.get(asked_slot):
+                slots[asked_slot] = rule_vals[asked_slot]
+                self.filled_from_rules = asked_slot
+            dom = dom or rule_dom
+        elif asked_slot == "email":
+            # Whisper splits a spoken local part into words ("Meghan Chang 5-0 at gmail.com")
+            # and the LLM keeps only the last one ("5-0@gmail.com"). The rules join every
+            # word before "at"; take theirs when the LLM's value is just its tail.
+            _, rule_vals = self.fallback.extract(text, "email", domain)
+            ours, theirs = canonical("email", slots["email"]), canonical("email", rule_vals.get("email"))
+            if theirs and ours and theirs != ours and theirs.endswith(ours):
+                slots["email"] = rule_vals["email"]
+                self.filled_from_rules = "email"
+        # A count that is not a number ('people' from "For people.") is not a value;
+        # the rules read the whole turn and know the for/four homophone.
+        for k in ("people", "stay"):
+            if k in slots and not canonical(k, slots[k]).isdigit():
+                _, rule_vals = self.fallback.extract(text, k, domain)
+                if rule_vals.get(k) and canonical(k, rule_vals[k]).isdigit():
+                    slots[k] = rule_vals[k]
+                    self.filled_from_rules = k
+                else:            # 'weekend trip', 'few nights', 'next tuesday': no count given,
+                    del slots[k]  # so leave the slot open and let the agent ask for it
         return dom, slots

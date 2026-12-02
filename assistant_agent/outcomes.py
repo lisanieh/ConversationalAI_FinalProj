@@ -21,6 +21,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from .config import SPELL_SLOT_TYPES
+
 FORCED = ("confirm", "spell", "type")
 
 
@@ -43,6 +45,8 @@ class RepairOutcomeModel:
 
     def _fill(self, cases_by_action: dict[str, list[tuple[str, tuple]]]) -> "RepairOutcomeModel":
         for action, items in cases_by_action.items():
+            if action == "spell":        # other slots are never spelled; their rows are really CONFIRM
+                items = [it for it in items if it[0] in SPELL_SLOT_TYPES]
             if not items:
                 continue
             self.table[f"{action}|*"] = self._rates([c for _, c in items])
@@ -52,6 +56,7 @@ class RepairOutcomeModel:
 
     def fit(self, attempts: list[dict]) -> "RepairOutcomeModel":
         rows = [a for a in attempts if a.get("policy") in FORCED and a.get("mode") == "speech"
+                and a.get("action", a["policy"]) == a["policy"]      # not a SPELL/TYPE turned CONFIRM
                 and not a.get("missed") and a.get("true_value") is not None
                 and a.get("committed_value") is not None]
         return self._fill({act: [(r["slot_type"], (not r["first_correct"], not r["committed_correct"],

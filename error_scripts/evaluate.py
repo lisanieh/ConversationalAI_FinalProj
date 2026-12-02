@@ -11,12 +11,14 @@ evaluate.py — single entry point of the measurement layer: reads the team's st
   --turns/--goals  legacy: re-derive dialogue metrics from turn logs. Not recommended: it uses a
            different normalizer than run_agent and undercounts task success.
 Outputs:
-  episode_summary.csv      condition x policy (plus pooled ALL): task success, wrong commits/dialogue, effort,
-                           slot accuracy, turns (with 95% dialogue-level CI)
+  episode_summary.csv      condition x policy (plus pooled ALL with --runs): task success, wrong commits,
+                           effort, ... (with 95% dialogue-level CI)
   first_error_km.csv       Kaplan-Meier curves of turns to first error per condition x policy
-  policy_tests.csv         per condition and pooled: U2R minus each policy on success, wrong commits, effort;
-                           paired by (seed, goal); permutation p with Holm correction
-  estimate_error.csv       per condition: ECE/Brier/AUROC... of p_hat (and p_llm), with a CI for ECE
+  policy_tests.csv         per condition (and pooled with --runs) x metric: paired difference U2R - baseline,
+                           permutation p, Holm correction per (condition, metric), verdict
+                           "U2R better / U2R worse / n.s." (higher success, lower errors/effort = better)
+  estimate_error.csv       per condition: ECE/Brier/AUROC... of p_hat (and p_llm), with a CI for ECE,
+                           on the no_repair rows only (--estimate-policy) so no heard value is counted twice
   estimate_by_type.csv     AUROC per error type
   mistake_types.csv        share of each error type per condition
   reliability_<cond>.png   reliability diagrams
@@ -35,6 +37,7 @@ import episode_metrics as em
 from stats_tests import cluster_bootstrap, holm, paired_bootstrap, paired_permutation
 
 METRICS = ["task_success", "jga", "wrong_commit_rate", "effort_s"]
+HIGHER_IS_BETTER = {"task_success": True, "jga": True, "wrong_commit_rate": False, "effort_s": False}
 
 
 def episode_tables(turns: pd.DataFrame, goals: dict, out: str, ref_policy: str = "U2R", B: int = 1000):
@@ -54,25 +57,30 @@ def episode_tables(turns: pd.DataFrame, goals: dict, out: str, ref_policy: str =
     if km:
         pd.concat(km).to_csv(f"{out}/first_error_km.csv", index=False)
 
-    # paired comparison: align the same (dialogue, seed) across policies
+    # paired comparison: align the same (dialogue, seed) across policies. diff = ref - other;
+    # one Holm family per (condition, metric), over the baselines.
     tests = []
     for c, g in dlg.groupby("condition"):
-        piv = g.pivot_table(index=["dialogue_id", "seed"], columns="policy", values="wrong_commit_rate")
-        if ref_policy not in piv:
-            continue
-        pv, ci = {}, {}
-        for p in piv.columns.drop(ref_policy):
-            pair = piv[[ref_policy, p]].dropna()
-            ci[p] = paired_bootstrap(pair[ref_policy].to_numpy(), pair[p].to_numpy())
-            pv[p] = paired_permutation(pair[ref_policy].to_numpy(), pair[p].to_numpy())
-        for p, h in holm(pv).items():
-            tests.append({"condition": c, "vs": p, "metric": "wrong_commit_rate", "diff": ci[p][0],
-                          "lo": ci[p][1], "hi": ci[p][2], **h})
+        for m in METRICS:
+            piv = g.pivot_table(index=["dialogue_id", "seed"], columns="policy", values=m)
+            if ref_policy not in piv:
+                continue
+            pv, ci = {}, {}
+            for p in piv.columns.drop(ref_policy):
+                pair = piv[[ref_policy, p]].dropna()
+                ci[p] = paired_bootstrap(pair[ref_policy].to_numpy(), pair[p].to_numpy())
+                pv[p] = paired_permutation(pair[ref_policy].to_numpy(), pair[p].to_numpy())
+            for p, h in holm(pv).items():
+                better = ci[p][0] > 0 if HIGHER_IS_BETTER[m] else ci[p][0] < 0
+                verdict = (f"{ref_policy} better" if better else f"{ref_policy} worse") if h["reject"] else "n.s."
+                tests.append({"condition": c, "vs": p, "metric": m, "diff": ci[p][0],
+                              "lo": ci[p][1], "hi": ci[p][2], **h, "verdict": verdict})
     pd.DataFrame(tests).to_csv(f"{out}/policy_tests.csv", index=False)
     return dlg
 
 RUN_METRICS = ["task_success", "n_wrong_commits", "effort_s", "slot_accuracy", "n_turns"]
 TEST_METRICS = ["task_success", "n_wrong_commits", "effort_s"]
+HIGHER_IS_BETTER.update({"n_wrong_commits": False, "slot_accuracy": True})
 
 
 def load_runs(dirs: list[str]) -> pd.DataFrame:
@@ -131,8 +139,10 @@ def run_tables(dlg: pd.DataFrame, out: str, ref_policy: str = "u2r", B: int = 10
                 ci[p] = (*paired_bootstrap(a_, b_, B=B), len(pair))
                 pv[p] = paired_permutation(a_, b_, B=B)
             for p, h in holm(pv).items():
+                better = ci[p][0] > 0 if HIGHER_IS_BETTER[m] else ci[p][0] < 0
+                verdict = (f"{ref_policy} better" if better else f"{ref_policy} worse") if h["reject"] else "n.s."
                 tests.append({"condition": c, "metric": m, "vs": p, "n_pairs": ci[p][3],
-                              "diff": ci[p][0], "lo": ci[p][1], "hi": ci[p][2], **h})
+                              "diff": ci[p][0], "lo": ci[p][1], "hi": ci[p][2], **h, "verdict": verdict})
     pd.DataFrame(tests).to_csv(f"{out}/policy_tests.csv", index=False)
 
     allrows = pd.DataFrame(rows).query("condition == 'ALL'")
@@ -144,7 +154,13 @@ def run_tables(dlg: pd.DataFrame, out: str, ref_policy: str = "u2r", B: int = 10
     return dlg
 
 
-def estimate_tables(slots: pd.DataFrame, out: str, B: int = 1000):
+def estimate_tables(slots: pd.DataFrame, out: str, B: int = 1000, policy: str | None = "no_repair"):
+    # Every policy hears the same opening turns, so pooling the policies counts each heard
+    # value up to 12 times and makes the CIs too narrow. Score one policy's rows only;
+    # no_repair never changes the dialogue, so its rows are the natural sample.
+    if policy and "policy" in slots and policy in set(slots.policy):
+        slots = slots[slots.policy == policy]
+        print(f"estimate tables: {policy} rows only (n={len(slots)})")
     pd.crosstab(slots.condition, slots.error_type, normalize="index").to_csv(f"{out}/mistake_types.csv")
     scores = [s for s in ("p_hat", "p_llm") if s in slots]
     rows, by_type = [], []
@@ -169,15 +185,20 @@ def main():
     ap.add_argument("--slots")
     ap.add_argument("--out", default="results")
     ap.add_argument("--B", type=int, default=1000)
+    ap.add_argument("--ref", default=None,
+                    help="policy the paired tests compare against every other one (default: u2r with --runs, U2R with --turns)")
+    ap.add_argument("--estimate-policy", default="no_repair",
+                    help="score p_hat / p_llm on this policy's slot rows only ('' = all rows)")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     if a.runs:
-        run_tables(load_runs(a.runs), a.out, B=a.B)
+        run_tables(load_runs(a.runs), a.out, ref_policy=a.ref or "u2r", B=a.B)
     elif a.turns:
         print("WARNING: --turns re-derives success with a different normalizer than run_agent; prefer --runs")
-        episode_tables(pd.read_json(a.turns, lines=True), json.load(open(a.goals)), a.out, B=a.B)
+        episode_tables(pd.read_json(a.turns, lines=True), json.load(open(a.goals)), a.out,
+                       ref_policy=a.ref or "U2R", B=a.B)
     if a.slots:
-        estimate_tables(pd.read_json(a.slots, lines=True), a.out, B=a.B)
+        estimate_tables(pd.read_json(a.slots, lines=True), a.out, B=a.B, policy=a.estimate_policy or None)
     print("wrote", sorted(os.listdir(a.out)))
 
 
