@@ -60,9 +60,15 @@ wc -l logs/eval_s*_*/dialogues.jsonl   # when done: 500 each
 ```bash
 python -m assistant_agent.export logs/eval_s*_* --out logs/eval_all
 cd error_scripts
-python evaluate.py --turns ../logs/eval_all/eval_turns.jsonl --goals ../logs/eval_all/goals.json \
+python evaluate.py --runs ../logs/eval_s*_* \
                    --slots ../logs/eval_all/eval_slots.jsonl --out ../results
+cd ..
 ```
 
-The main tables are `results/episode_summary.csv` (policies), `estimate_error.csv` (calibration),
-`mistake_types.csv` (error types), and `policy_tests.csv` (significance).
+`--runs` reads the per-dialogue scores run_agent already computed (`dialogues.jsonl`) for the
+policy table. `--slots` gives the estimator and error-type metrics. Don't use the old
+`--turns/--goals` options: they re-derive task success with a stricter normalizer and undercount it.
+
+The main tables are `results/episode_summary.csv` (policies, per condition and pooled `ALL`),
+`policy_tests.csv` (U2R vs. each baseline, Holm-corrected), `estimate_error.csv` (calibration),
+and `mistake_types.csv` (error types).
