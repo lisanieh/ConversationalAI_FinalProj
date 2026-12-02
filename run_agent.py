@@ -236,9 +236,9 @@ def main(argv=None):
         "\n".join(f"=== {k} ===\n{v}\n" for k, v in agent_prompts.ALL_PROMPTS.items()), encoding="utf-8")
     (logdir / "config.json").write_text(json.dumps({**vars(a), "replay": do_replay, "effort_model": vars(effort)},
                                                    indent=2), encoding="utf-8")
-    f_att = open(logdir / "attempts.jsonl", "w", encoding="utf-8")
-    f_dlg = open(logdir / "dialogues.jsonl", "w", encoding="utf-8")
-    f_rep = open(logdir / "replays.jsonl", "w", encoding="utf-8")
+    f_att = open(logdir / "attempts.jsonl", "w", encoding="utf-8", buffering=1)  # line-buffered: survives a timeout kill
+    f_dlg = open(logdir / "dialogues.jsonl", "w", encoding="utf-8", buffering=1)  # line-buffered: survives a timeout kill
+    f_rep = open(logdir / "replays.jsonl", "w", encoding="utf-8", buffering=1)  # line-buffered: survives a timeout kill
     writer = EvalWriter(logdir / "for_eval")
 
     builder = GoalBuilder(multiwoz_path=a.multiwoz, cannot_type_rate=a.cannot_type_rate)

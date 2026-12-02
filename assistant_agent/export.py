@@ -197,7 +197,7 @@ class EvalWriter:
         self.dir = Path(folder)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.goals: dict = {}
-        self.files = {n: open(self.dir / n, "w", encoding="utf-8")
+        self.files = {n: open(self.dir / n, "w", encoding="utf-8", buffering=1)
                       for n in ("eval_turns.jsonl", "eval_slots.jsonl", "repairs.jsonl", "replay_outcomes.jsonl")}
 
     def _write(self, name: str, rows) -> None:
