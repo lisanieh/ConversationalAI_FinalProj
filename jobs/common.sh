@@ -51,9 +51,14 @@ CUSTOMER_URL=http://127.0.0.1:$CUSTOMER_PORT/v1
 SERVER_PIDS=()
 trap 'kill "${SERVER_PIDS[@]}" 2>/dev/null || true' EXIT
 
-hf_home_for() {   # the shared cache if it has the model, else our own (filled by setup_env.sh)
-  local dir="models--${1//\//--}"
-  if [ -d "$SHARED_HF/hub/$dir" ] || [ -d "$SHARED_HF/$dir" ]; then echo "$SHARED_HF"; else echo "$SCR/hf"; fi
+hf_home_for() {   # whichever cache really holds the model's files: our own first, then the shared one
+  local dir="models--${1//\//--}" home
+  for home in "$SCR/hf" "$SHARED_HF"; do   # a model folder can exist with no snapshot in it
+    for d in "$home/hub/$dir/snapshots" "$home/$dir/snapshots"; do
+      if [ -n "$(ls -A "$d" 2>/dev/null)" ]; then echo "$home"; return; fi
+    done
+  done
+  echo "$SCR/hf"
 }
 
 serve() {         # model port gpu_fraction logfile
