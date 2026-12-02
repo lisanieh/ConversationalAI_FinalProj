@@ -31,6 +31,7 @@ import argparse
 import importlib.util
 import json
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -89,6 +90,21 @@ def _gold_said(goal, packages, upto: int) -> dict:
     return {s: canonical(s, v) for s, v in said.items()}
 
 
+def comparison_form(slot: str, value) -> str:
+    """The value as the agent's own scoring compares it (values_match): canonical per slot,
+    and a name as letters only, since spacing and hyphens are formatting. error_scripts
+    compares strings, so goals, gold and belief states are written in this form;
+    otherwise a committed '8 p m' would not equal the goal's '20:00'."""
+    c = canonical(slot, value)
+    return re.sub(r"[^a-z]", "", c) if slot == "name" and c != DONTCARE else c
+
+
+def _cmp_state(state: dict | None) -> dict:
+    """Slot dict in comparison form, without dontcare (goals never contain it)."""
+    out = {k: comparison_form(k, v) for k, v in (state or {}).items() if v is not None}
+    return {k: v for k, v in out.items() if v and v != DONTCARE}
+
+
 def episode_rows(agent, customer, meta: dict, effort) -> tuple[dict, list[dict]]:
     goal = customer.goal
     pol, cond, seed = policy_name(meta["policy"]), condition_name(meta["condition"], meta.get("snr_db")), meta.get("seed", 0)
@@ -105,12 +121,12 @@ def episode_rows(agent, customer, meta: dict, effort) -> tuple[dict, list[dict]]
     for i, t in enumerate(logs):
         rows.append({"dialogue_id": goal.dialogue_id, "seed": seed, "condition": cond, "policy": pol,
                      "turn_id": t["turn"],
-                     "gold_state": _gold_said(goal, customer.packages, t["turn"]),
-                     "belief_state": {k: v for k, v in t["belief"].items() if v != DONTCARE},
+                     "gold_state": _cmp_state(_gold_said(goal, customer.packages, t["turn"])),
+                     "belief_state": _cmp_state(t["belief"]),
                      "repairs": repairs_at.get(t["turn"], []),
-                     "commits": {k: v for k, v in t["commits"].items() if v != DONTCARE},
+                     "commits": _cmp_state(t["commits"]),
                      "final": i == len(logs) - 1})
-    return {goal.dialogue_id: {s: canonical(s, v) for s, v in goal.slots.items()}}, rows
+    return {goal.dialogue_id: _cmp_state(goal.slots)}, rows
 
 
 def slot_rows(attempt_rows: list[dict], customer) -> list[dict]:
@@ -203,7 +219,9 @@ class EvalWriter:
 
 
 def merge(logdirs: list[str], out: str) -> None:
-    """Concatenate several runs' for_eval/ folders into one."""
+    """Concatenate several runs' for_eval/ folders into one. Goals and the turn states are
+    (re)written in comparison form, so runs exported before that was the default are fixed
+    here (it is idempotent)."""
     o = Path(out)
     o.mkdir(parents=True, exist_ok=True)
     goals = {}
@@ -211,10 +229,21 @@ def merge(logdirs: list[str], out: str) -> None:
     with_handles = {n: open(o / n, "w", encoding="utf-8") for n in names}
     for d in logdirs:
         src = Path(d) / "for_eval" if (Path(d) / "for_eval").exists() else Path(d)
-        goals.update(json.loads((src / "goals.json").read_text(encoding="utf-8")))
+        goals.update({k: _cmp_state(v) for k, v in
+                      json.loads((src / "goals.json").read_text(encoding="utf-8")).items()})
         for n in names:
-            if (src / n).exists():
+            if not (src / n).exists():
+                continue
+            if n != "eval_turns.jsonl":
                 with_handles[n].write((src / n).read_text(encoding="utf-8"))
+                continue
+            with open(src / n, encoding="utf-8") as f:
+                for line in f:
+                    if line.strip():
+                        r = json.loads(line)
+                        for key in ("gold_state", "belief_state", "commits"):
+                            r[key] = _cmp_state(r.get(key))
+                        with_handles[n].write(json.dumps(r, ensure_ascii=False) + "\n")
     for f in with_handles.values():
         f.close()
     (o / "goals.json").write_text(json.dumps(goals, indent=1), encoding="utf-8")
