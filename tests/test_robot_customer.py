@@ -89,6 +89,10 @@ class TestSpeechText(unittest.TestCase):
 class TestTypos(unittest.TestCase):
     def test_zero_rate_is_identity(self):
         self.assertEqual(add_typos("varun.k@gmail.com", 0.0).typed, "varun.k@gmail.com")
+        # a phone number typed on a number pad only ever turns into other digits
+        for s in range(200):
+            t = add_typos("687 847 5866", 0.3, random.Random(s), keyboard="numpad").typed
+            self.assertTrue(all(c.isdigit() or c == " " for c in t), t)
 
     def test_reproducible(self):
         a = add_typos("varun.k@gmail.com", 0.3, random.Random(5))
@@ -101,6 +105,14 @@ class TestTypos(unittest.TestCase):
         text = "a" * 10000
         res = add_typos(text, 0.02, rng)
         self.assertAlmostEqual(len(res.edits) / len(text), 0.02, delta=0.006)
+
+    def test_review_catches_most_typos(self):
+        text = "a" * 20000
+        res = add_typos(text, 0.02, random.Random(0), review=0.8)
+        self.assertAlmostEqual(len(res.edits) / len(text), 0.004, delta=0.0015)   # 2% x (1 - 0.8)
+        self.assertAlmostEqual(res.n_fixed / len(text), 0.016, delta=0.003)
+        self.assertEqual(add_typos("varun.k@gmail.com", 0.3, random.Random(5)).typed,
+                         add_typos("varun.k@gmail.com", 0.3, random.Random(5), review=0.0).typed)
 
 
 class TestRouter(unittest.TestCase):

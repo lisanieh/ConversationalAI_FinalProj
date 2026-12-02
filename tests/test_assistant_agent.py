@@ -12,6 +12,7 @@ from assistant_agent import (Heard, MockASRChannel, RepairOutcomeModel, RuleExtr
                              SlotErrorEstimator, TextChannel, U2RAgent, make_policy,
                              score_dialogue, slot_features)
 from assistant_agent.estimator import auroc
+from assistant_agent.agent import Pending
 from assistant_agent.policies import U2R
 from assistant_agent.repair import decode_confirm, decode_spelled, is_cannot_type
 from assistant_agent.scoring import classify_error
@@ -39,6 +40,19 @@ class TestValues(unittest.TestCase):
         self.assertTrue(values_match("name", "varun kamath", "Varun Kamath"))
         self.assertFalse(values_match("area", "nort", "north"))      # format only, never a fix
 
+    def test_dontcare_phrasings(self):
+        """No-preference answers the Qwen customer gave in smoke 7212405."""
+        for s in ["I'm open to any kind of food.", "I'm open to any area.", "any kind of", "any area",
+                  "any type", "any", "I'm not sure yet, any good spot will do.",
+                  "I'm not particular about the area, just let me know what you recommend.",
+                  "I don't have a specific price range in mind.", "no preference", "up to you",
+                  "Just suggest something based on the area."]:
+            self.assertEqual(canonical("area", s), "dontcare", s)
+        for s, slot in [("centre", "area"), ("anna kowalski", "name"), ("moderate", "pricerange"),
+                        ("international", "food"), ("north american", "food"), ("tuesday", "day"),
+                        ("Danny Boone", "name"), ("company", "name")]:
+            self.assertNotEqual(canonical(slot, s), "dontcare", s)
+
     def test_error_types(self):
         self.assertEqual(classify_error("name", "Varun Kamath", "varun kamath"), "correct")
         self.assertEqual(classify_error("name", "Varun Kamath", "varun"), "deletion")
@@ -63,6 +77,54 @@ class TestRepairDecoding(unittest.TestCase):
         self.assertEqual(decode_spelled("v a r u n dot k at gmail dot com", "email"), "varun.k@gmail.com")
         self.assertEqual(decode_spelled("varun.k@gmail.com", "email"), "varun.k@gmail.com")
         self.assertEqual(decode_spelled("4 0 4, 5 5 5, 1 2 3 4", "phone"), "404 555 1234")
+        # Smoke 7223241: Whisper hyphenated a symbol word into the letter chain.
+        self.assertEqual(decode_spelled("D-E-N-N-I-S dot B-AT-O-U-T-L-O-O-K dot com", "email"),
+                         "dennis.b@outlook.com")
+        # 'at' misheard as 'F': still wrong (truth is varun.k@gmail.com), but values.restore_at
+        # puts an '@' in front of the common domain instead of leaving it out
+        self.assertEqual(decode_spelled("V-A-R-U-N dot K-F-G-M-A-I-L dot com", "email"), "varun.kf@gmail.com")
+        self.assertEqual(decode_spelled("M. A. R. Y. dash. J. A. N. E.", "name"), "mary-jane")
+
+    def test_typed_closed_list_values_are_snapped(self):
+        from assistant_agent.repair import decode_typed, edit_distance
+        self.assertEqual(edit_distance("satruday", "saturday"), 1)          # a swap is one edit
+        # midterm typed values that were committed wrong
+        for slot, typed, want in [("day", "satruday", "saturday"), ("day", "sundya", "sunday"),
+                                  ("pricerange", "expensiev", "expensive"), ("area", "Souht", "south"),
+                                  ("type", "guesthosue", "guesthouse"), ("food", "itlaian", "italian")]:
+            self.assertEqual(decode_typed(typed, slot), want, typed)
+        self.assertEqual(decode_typed("wast", "area"), "wast")             # east or west: don't guess
+        self.assertEqual(decode_typed("xyzzy", "food"), "xyzzy")           # nothing close: keep it
+        self.assertEqual(decode_typed("Jlel Garcia", "name"), "jlel garcia")  # open slots are untouched
+
+    def test_short_dontcare_values(self):
+        # midterm extractor outputs that were scored as spurious slots
+        for slot, v in [("area", "anywhere"), ("food", "any kind is fine"), ("area", "Any area."),
+                        ("pricerange", "any price range works"), ("type", "either one is fine"),
+                        ("food", "any type of food")]:
+            self.assertEqual(canonical(slot, v), "dontcare", v)
+        # a real value that merely contains such a word is kept
+        for slot, v in [("area", "anywhere in the centre"), ("food", "anything italian"),
+                        ("name", "Anya Smith"), ("type", "guesthouse")]:
+            self.assertNotEqual(canonical(slot, v), "dontcare", v)
+
+    def test_spell_email_keeps_literal_dots(self):
+        # real Whisper outputs from experiment_logs/midterm_7210236 that lost their dots
+        self.assertEqual(decode_spelled("stephanie.g at gmail.com", "email"), "stephanie.g@gmail.com")
+        self.assertEqual(decode_spelled("MEGANCHANG5, 0 at gmail.com.", "email"), "meganchang50@gmail.com")
+        self.assertEqual(decode_spelled("D-E-N-N-I-S dot B-AT-O-U-T-L-O-O-K dot com", "email"),
+                         "dennis.b@outlook.com")
+        # '@' glued away before a common domain (also midterm Whisper outputs)
+        self.assertEqual(decode_spelled("charmonatgmail.com", "email"), "charmon@gmail.com")
+        self.assertEqual(decode_spelled("areedat, outlook.com", "email"), "areed@outlook.com")
+        self.assertEqual(decode_spelled("sara.f-gmail.com", "email"), "sara.f@gmail.com")
+        self.assertEqual(canonical("email", "aromanatoutlook.com"), "aroman@outlook.com")
+        # 'at' that belongs to the name stays: 'pat at gmail' -> 'patatgmail' -> pat@
+        self.assertEqual(canonical("email", "patatgmail.com"), "pat@gmail.com")
+        # unknown domain: leave it alone rather than guess
+        self.assertEqual(canonical("email", "areedat.com"), "areedat.com")
+        # dots between single letters are still pauses
+        self.assertEqual(decode_spelled("V.A.R.U.N. dot K. at G.M.A.I.L. dot com.", "email"), "varun.k@gmail.com")
 
     def test_confirm(self):
         r = RuleExtractor()
@@ -91,6 +153,20 @@ class TestRuleExtractor(unittest.TestCase):
                          {"phone": "404 555 1234"})
         self.assertEqual(r.extract("I don't have a preference.", asked_slot="area")[1], {"area": "dontcare"})
 
+    def test_whisper_formats_seen_on_pace(self):
+        # Transcripts Whisper small.en produced in the PACE smoke test (job 7209938).
+        r = RuleExtractor()
+        for heard, want in [("My email is varun.k at gmail.com.", "varun.k@gmail.com"),
+                            ("My email is meganchang50 at gmail.com.", "meganchang50@gmail.com"),
+                            ("My email is meganchang50@gmail.com.", "meganchang50@gmail.com")]:
+            self.assertEqual(r.extract(heard, asked_slot="email")[1], {"email": want}, heard)
+        for heard in ("VARUNKAMATH", "VARUN KAM-ATH", "VARUN KAMATH"):
+            self.assertTrue(values_match("name", decode_spelled(heard, "name"), "Varun Kamath"), heard)
+        self.assertFalse(values_match("name", "Var Cameth", "Varun Kamath"))
+        # 'k at' heard as 'kiat': restore_at gives varun.ki@gmail.com, still (correctly) scored wrong
+        self.assertEqual(decode_spelled("varun.kiatgmail.com", "email"), "varun.ki@gmail.com")
+        self.assertFalse(values_match("email", decode_spelled("varun.kiatgmail.com", "email"), "varun.k@gmail.com"))
+
 
 class TestLLMExtractor(unittest.TestCase):
     class FakeLLM:
@@ -113,6 +189,100 @@ class TestLLMExtractor(unittest.TestCase):
         from assistant_agent import LLMExtractor
         dom, vals = LLMExtractor(self.FakeLLM("I think north")).extract("In the north, please.", "area")
         self.assertEqual(vals, {"area": "north"})
+
+    def test_whisper_gets_spell_prompt_only_on_spelling_turns(self):
+        from types import SimpleNamespace
+        from assistant_agent.audio import SPELL_PROMPT, AudioChannel
+
+        class FakeASR:
+            prompts = []
+
+            def recognize(self, audio, seed=0, prompt=None):
+                self.prompts.append(prompt)
+                return {"text": "x", "words": [], "samples": [], "no_speech_prob": 0.0,
+                        "compression_ratio": 1.0, "avg_logprob": 0.0}
+
+        tts = SimpleNamespace(cache={"a.wav": [0.0] * 1600})
+        mixer = SimpleNamespace(mix=lambda s, c, snr, rng: (s, None), blind_snr=lambda m: 40.0)
+        asr = FakeASR()
+        ch = AudioChannel(tts, asr, mixer)
+        for action in ("spell", "normal", "confirm"):
+            ch(SimpleNamespace(mode="speech", audio_file="a.wav", turn=1, assistant_action=action))
+        self.assertEqual(asr.prompts, [SPELL_PROMPT, None, None])
+        AudioChannel(tts, asr, mixer, spell_prompt=None)(
+            SimpleNamespace(mode="speech", audio_file="a.wav", turn=1, assistant_action="spell"))
+        self.assertIsNone(asr.prompts[-1])                                # switch it off
+
+    def test_clean_check_7433107_fixes(self):
+        """Run 7433107: Whisper drops one of two spelled 'O's ('Y. A. H. O.'), trailing
+        pleasantries and hyphens got glued in, 'for' inside a phone number, 'single'/'night'."""
+        from assistant_agent.repair import decode_spelled
+        self.assertEqual(decode_spelled("T. S. A. N. D. O. V. A. L. at. Y. A. H. O. dot. com.", "email"),
+                         "tsandoval@yahoo.com")
+        self.assertEqual(decode_spelled("A. R. O. M. A. N. at. O. U. T. L. O. K. dot. com.", "email"),
+                         "aroman@outlook.com")
+        self.assertEqual(canonical("email", "x@acme.com"), "x@acme.com")         # not a common domain
+        self.assertEqual(canonical("email", "x@gmial.com"), "x@gmail.com")       # a swap is one edit
+        self.assertEqual(decode_spelled("T. A. M. M. Y. space, S. M. I. T. H. Thank you very much.", "name"),
+                         "tammy smith")
+        self.assertEqual(decode_spelled("Y. O. U. N. G", "name"), "young")       # a lone 'you' is kept
+        self.assertEqual(decode_spelled("C-H-A-R-M-O-N- at. G-M-A-I-L dot com.", "email"), "charmon@gmail.com")
+        self.assertEqual(canonical("phone", "600 for 976113"), "600 497 6113")
+        self.assertEqual(canonical("phone", "404 555 1234"), "404 555 1234")
+        self.assertEqual(canonical("people", "single"), "1")
+        self.assertEqual(canonical("stay", "night"), "1")
+        self.assertEqual(canonical("stay", "3 nights"), "3")
+
+    def test_fit_7435332_fixes(self):
+        """Fit run: Whisper's '5.30 p.m.' reached canonical as '5 30 p m' and stayed unparsed;
+        the goal time '10:15' was read as 22:15; 'gastropub style'; stay='weekend trip'."""
+        for s, want in [("5 30 p m", "17:30"), ("10 15 a m", "10:15"), ("1230 p m", "12:30"),
+                        ("10:15", "10:15"), ("7:30", "19:30"), ("ten fifteen", "10:15")]:
+            self.assertEqual(canonical("time", s), want, s)
+        self.assertEqual(canonical("food", "gastropub style"), "gastropub")
+        from assistant_agent import LLMExtractor
+        ex = LLMExtractor(self.FakeLLM('{"domain": "hotel", "slots": {"stay": "weekend trip", "day": "friday"}}'))
+        self.assertEqual(ex.extract("A weekend trip from Friday.", asked_slot="day")[1], {"day": "friday"})
+
+    def test_for_people_homophone(self):
+        """Smoke 7431532: "Four people." -> Whisper "For people." -> LLM people='people'."""
+        from assistant_agent import LLMExtractor
+        from assistant_agent.values import fix_count_homophones
+        ex = LLMExtractor(self.FakeLLM('{"domain": null, "slots": {"people": "people"}}'))
+        self.assertEqual(ex.extract("For people.", asked_slot="people")[1], {"people": "four"})
+        self.assertEqual(ex.filled_from_rules, "people")
+        r = RuleExtractor()
+        self.assertEqual(canonical("stay", r.extract("To nights, please.", asked_slot="stay")[1]["stay"]), "2")
+        self.assertEqual(canonical("people", r.extract("A table for 6 people.", asked_slot="people")[1]["people"]), "6")
+        # only right before a count noun
+        self.assertEqual(fix_count_homophones("a table for two"), "a table for two")
+        self.assertEqual(fix_count_homophones("i'd like to book"), "i'd like to book")
+        # a real number from the LLM is kept
+        ok = LLMExtractor(self.FakeLLM('{"domain": null, "slots": {"people": "4"}}'))
+        self.assertEqual(ok.extract("For people.", asked_slot="people")[1], {"people": "4"})
+
+    def test_truncated_spoken_email_is_rebuilt(self):
+        """Smoke 7222740: Whisper 'Meghan Chang 5-0 at gmail.com' -> LLM kept only '5-0@gmail.com'."""
+        from assistant_agent import LLMExtractor
+        ex = LLMExtractor(self.FakeLLM('{"domain": null, "slots": {"email": "5-0 at gmail.com"}}'))
+        _, vals = ex.extract("It's Meghan Chang 5-0 at gmail.com.", asked_slot="email")
+        self.assertEqual(canonical("email", vals["email"]), "meghanchang50@gmail.com")
+        ex = LLMExtractor(self.FakeLLM('{"domain": null, "slots": {"email": "dennis.b@outlook.com"}}'))
+        _, vals = ex.extract("dennis.b@outlook.com.", asked_slot="email")
+        self.assertEqual(vals["email"], "dennis.b@outlook.com")             # already whole: LLM kept
+        self.assertIsNone(ex.filled_from_rules)
+
+    def test_asked_slot_missing_from_valid_json_comes_from_rules(self):
+        """Smoke 7212405: a bare '377 963 1537.' came back as valid JSON with no phone."""
+        from assistant_agent import LLMExtractor
+        ex = LLMExtractor(self.FakeLLM('{"domain": null, "slots": {}}'))
+        self.assertEqual(ex.extract("377 963 1537.", asked_slot="phone")[1], {"phone": "377 963 1537"})
+        self.assertEqual(ex.filled_from_rules, "phone")
+        dom, vals = ex.extract("I'm open to any kind of food.", asked_slot="food")
+        self.assertEqual(canonical("food", vals["food"]), "dontcare")
+        ex = LLMExtractor(self.FakeLLM('{"domain": null, "slots": {"phone": "377 963 1537"}}'))
+        ex.extract("377 963 1537.", asked_slot="phone")
+        self.assertIsNone(ex.filled_from_rules)                        # LLM had it: rules not used
 
 
 class TestPolicies(unittest.TestCase):
@@ -148,8 +318,19 @@ class TestPolicies(unittest.TestCase):
     def test_all_specs_build(self):
         o = RepairOutcomeModel(self.TABLE)
         for spec in ["accept", "confirm", "spell", "type", "typed", "threshold:-0.5", "llm",
+                     "threshold-confirm:-0.5", "threshold-confirm", "phat-confirm:0.3", "phat-confirm",
                      "u2r", "u2r:5", "u2r-notype"]:
             make_policy(spec, o)
+
+    def test_confirm_baselines(self):
+        tc, pc = make_policy("threshold-confirm:-0.5"), make_policy("phat-confirm:0.3")
+        self.assertEqual(tc.choose({"features": {"mean_logprob": -0.9}}), "confirm")
+        self.assertEqual(tc.choose({"features": {"mean_logprob": -0.1}}), "accept")
+        self.assertEqual(make_policy("threshold:-0.5").choose({"features": {"mean_logprob": -0.9}}), "type")
+        self.assertEqual((pc.choose({"p_hat": 0.5}), pc.choose({"p_hat": 0.1})), ("confirm", "accept"))
+        from assistant_agent.export import policy_name
+        self.assertEqual([policy_name(s) for s in ("threshold:-0.5", "threshold-confirm:-0.5", "phat-confirm:0.3")],
+                         ["raw_conf_threshold", "raw_conf_confirm", "phat_confirm0.3"])
 
 
 class TestEstimator(unittest.TestCase):
@@ -225,11 +406,102 @@ class TestAgentDialogues(unittest.TestCase):
         rows, dlg = score_dialogue(agent, customer, {"policy": "type"})
         self.assertTrue(dlg["joint_goal_correct"])                   # spelling has no typos
 
+    def test_typed_value_read_back_and_retyped_on_no(self):
+        """A typo is caught by the read-back; the retype fixes it (typo_review=0, high rate)."""
+        seed = next(s for s in range(100) if GoalBuilder().build(s).can_type)
+        goal = GoalBuilder().build(seed)
+        customer = RobotCustomer(goal, ScriptedBrain(), typo_rate=0.15)
+        agent = U2RAgent(make_policy("type"), RuleExtractor())
+        ch = TextChannel()
+        run_dialogue(customer, lambda pkg: agent.step(ch(pkg) if pkg else None), max_turns=60)
+        typed = [a for a in agent.attempts if a["action"] == "type" and "typed_value" in a]
+        self.assertTrue(typed)
+        self.assertTrue(all(a["repair_channel"].endswith("+readback") for a in typed))
+        retyped = [a for a in typed if a["retypes"]]
+        self.assertTrue(retyped, "expected at least one typo caught at a 15% rate")
+        for a in typed:                                # no retype -> the read-back said yes
+            if not a["retypes"]:
+                self.assertTrue(values_match(a["slot"], a["committed_value"], goal.slots[a["slot"]]))
+        no_rb = U2RAgent(make_policy("type"), RuleExtractor(), type_readback=False)
+        run_dialogue(RobotCustomer(goal, ScriptedBrain(), typo_rate=0.15),
+                     lambda pkg: no_rb.step(ch(pkg) if pkg else None), max_turns=60)
+        self.assertFalse(any("typed_value" in a for a in no_rb.attempts))
+
+    def _drive_texts(self, agent, slot, texts):
+        """Feed customer replies to an agent that just asked for ``slot``."""
+        agent.domain = "restaurant"
+        agent.turns = [{"text": "hi"}]
+        agent.pending = Pending(slot, "normal", None)
+        outs = []
+        for i, t in enumerate(texts, start=1):
+            outs.append(agent.step(Heard(t, turn=i)))
+        return outs
+
+    def test_spoken_correction_is_rechecked(self):
+        """Smoke 7222740: 'No, it's meganchang50...' was heard as megancheng50 and committed."""
+        agent = U2RAgent(make_policy("confirm"), RuleExtractor())
+        outs = self._drive_texts(agent, "email", ["It's meghanchang50 at gmail.com.",
+                                                  "No, it's megancheng50 at gmail.com.",
+                                                  "No, that's wrong."])
+        self.assertEqual(outs[1]["action"], "confirm")
+        self.assertIn("megancheng50@gmail.com", outs[1]["text"])          # the correction is read back
+        self.assertEqual(outs[2]["action"], "spell")                      # second "no" -> spell
+        att = agent.attempts[0]
+        self.assertIsNone(att["committed_value"])
+        self.assertEqual(att["repair_channel"], "confirm+recheck+spell")
+        agent.step(Heard("M. E. G. A. N. C. H. A. N. G. 5. 0. at. G. M. A. I. L. dot. com.", turn=4))
+        self.assertEqual(att["committed_value"], "meganchang50@gmail.com")
+
+        agent = U2RAgent(make_policy("confirm"), RuleExtractor())        # correction confirmed
+        self._drive_texts(agent, "email", ["It's meghanchang50 at gmail.com.",
+                                           "No, it's meganchang50 at gmail.com.", "Yes, that's right."])
+        self.assertEqual(agent.attempts[0]["committed_value"], "meganchang50@gmail.com")
+
+        agent = U2RAgent(make_policy("confirm"), RuleExtractor())        # non-entity: taken directly
+        self._drive_texts(agent, "day", ["On tuesday.", "No, it's thursday."])
+        self.assertEqual(agent.attempts[0]["committed_value"], "thursday")
+
+    def test_only_name_and_email_are_spelled(self):
+        for seed in range(10):
+            customer, agent = _run(seed, "spell")
+            spelled = {p.slot for p in customer.packages if p.path == "spell"}
+            self.assertLessEqual(spelled, {"name", "email"}, seed)
+            for a in agent.attempts:
+                if a["mode"] == "speech" and a["slot"] not in ("name", "email"):
+                    self.assertEqual((a["chosen_action"], a["action"], a["repair_channel"]),
+                                     ("spell", "confirm", "spell->confirm"))
+
+    def test_resolve_and_allowed_actions(self):
+        from assistant_agent.config import allowed_actions, resolve_action
+        self.assertEqual(allowed_actions("email"), ("accept", "confirm", "spell", "type"))
+        self.assertEqual(allowed_actions("area"), ("accept", "confirm", "type"))
+        self.assertEqual(allowed_actions("area", can_type=False), ("accept", "confirm"))
+        self.assertEqual(resolve_action("name", "type", can_type=False), ("spell", "spell_fallback"))
+        self.assertEqual(resolve_action("time", "type", can_type=False), ("confirm", "confirm_fallback"))
+        self.assertEqual(resolve_action("food", "spell"), ("confirm", "spell->confirm"))
+        self.assertEqual(resolve_action("food", "type"), ("type", "type"))
+
+    def test_u2r_never_spells_a_category(self):
+        # outcome table where SPELL looks best everywhere: U2R must still not pick it for 'area'
+        table = {k: dict(v) for k, v in TestPolicies.TABLE.items()}
+        for k in table:
+            if k.startswith("spell|"):
+                table[k].update(r=0.99, e=0.0, c=0.1)
+        u = U2R(RepairOutcomeModel(table))
+        from assistant_agent.config import allowed_actions
+        ctx = {"p_hat": 0.9, "slot_type": "category", "actions": allowed_actions("area")}
+        self.assertNotEqual(u.choose(ctx), "spell")
+        ctx = {"p_hat": 0.9, "slot_type": "name", "actions": allowed_actions("name")}
+        self.assertEqual(u.choose(ctx), "spell")
+
     def test_typed_baseline_asks_by_typing(self):
         seed = next(s for s in range(100) if GoalBuilder().build(s).can_type)
         customer, agent = _run(seed, "typed")
         asks = [h for h in customer.history if h["speaker"] == "assistant" and h["slot"]]
-        self.assertTrue(asks and all(h["action"] == "type" for h in asks))
+        questions = [h for h in asks if not h["text"].startswith("Thanks. I have")]   # not the read-backs
+        self.assertTrue(questions and all(h["action"] == "type" for h in questions))
+        readbacks = [h for h in asks if h["text"].startswith("Thanks. I have")]
+        self.assertTrue(readbacks and all(h["action"] == "confirm" for h in readbacks))
         self.assertTrue(all(a["action"] == "type" for a in agent.attempts if a["mode"] == "typed"))
 
     def test_mock_asr_features_and_u2r(self):
@@ -325,7 +597,7 @@ class TestAudioChannelWiring(unittest.TestCase):
         def __init__(self):
             self.seen = []
 
-        def recognize(self, audio, seed=0):
+        def recognize(self, audio, seed=0, prompt=None):
             self.seen.append((len(audio), seed))
             return {"text": "It's Varun Kamath.", "words": [("It's", .9), ("Varun", .4), ("Kamath", .3)],
                     "samples": ["It's Varun Kamath."] * 3, "no_speech_prob": .01,
