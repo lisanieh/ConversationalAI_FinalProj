@@ -197,7 +197,9 @@ class LLMExtractor:
             # word before "at"; take theirs when the LLM's value is just its tail.
             _, rule_vals = self.fallback.extract(text, "email", domain)
             ours, theirs = canonical("email", slots["email"]), canonical("email", rule_vals.get("email"))
-            if theirs and ours and theirs != ours and theirs.endswith(ours):
+            # Also when the LLM's value is not an address at all ('outlook dot com' from
+            # "Ashley Dot, Chen at Outlook Dot com") and the rules found a full one.
+            if theirs and ours and theirs != ours and (theirs.endswith(ours) or ("@" in theirs and "@" not in ours)):
                 slots["email"] = rule_vals["email"]
                 self.filled_from_rules = "email"
         # A count that is not a number ('people' from "For people.") is not a value;
