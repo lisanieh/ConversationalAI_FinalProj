@@ -63,17 +63,33 @@ class RobotCustomer:
 
         if path is RoutePath.SPEAK:
             self._tell_brain(assistant)
-            raw = self.brain.reply(self.goal, self._brain_history())
-            pkg.llm_raw = getattr(self.brain, "last_raw", None)
-            said_done = prompts.DONE_TOKEN in raw
-            # [DONE] only counts once the assistant has stopped asking: not on
-            # the opening turn, and not while its label targets a slot or asks
-            # to confirm/spell/type. LLMs sometimes say [DONE] far too early.
+            history = self._brain_history()
             asking = (turn == 0 or assistant.slot is not None
-                      or assistant.action not in ("normal", "accept"))
+                    or assistant.action not in ("normal", "accept"))
+
+            raw = self.brain.reply(self.goal, history)
+            for attempt in range(2):  # at most two times
+                said_done = prompts.DONE_TOKEN in raw
+                text = raw.replace(prompts.DONE_TOKEN, "").strip()
+
+                if text or (said_done and not asking):
+                    break
+                if attempt == 1:
+                    raise ValueError(
+                        f"Customer LLM returned empty speech: dialogue={self.goal.dialogue_id}, "
+                        f"turn={turn}, action={assistant.action!r}, slot={assistant.slot!r}"
+                    )
+
+                history = history + [{
+                    "speaker": "assistant",
+                    "text": "Your previous reply was empty. Answer the latest question "
+                            "with a short spoken sentence. Do not reply with [DONE].",
+                }]
+                raw = self.brain.reply(self.goal, history)
+
+            pkg.llm_raw = getattr(self.brain, "last_raw", None)
             pkg.done = said_done and not asking
             pkg.done_ignored = said_done and asking
-            text = raw.replace(prompts.DONE_TOKEN, "").strip()
             pkg.true_text = text
             pkg.spoken_text = to_spoken(text)
         elif path is RoutePath.CANNOT_TYPE:
@@ -99,8 +115,10 @@ class RobotCustomer:
 
         if pkg.mode == "speech":
             pkg.audio_file = self._audio_path(turn)
-            if self.tts is not None:
-                pkg.audio_seconds = float(self.tts(pkg.spoken_text, self.goal.voice, Path(pkg.audio_file)))
+            if self.tts is not None and pkg.spoken_text.strip():
+                pkg.audio_seconds = float(
+                    self.tts(pkg.spoken_text, self.goal.voice, Path(pkg.audio_file))
+                )
 
         self.history.append({"speaker": "customer", "text": pkg.true_text, "path": pkg.path,
                              "mode": pkg.mode, "typed_text": pkg.typed_text})
