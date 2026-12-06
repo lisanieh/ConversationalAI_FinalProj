@@ -1,0 +1,27 @@
+6111 spoken slot values, 10.8% wrong at first
+split by goal: train=3655 calibration=1245 test=1211
+Test split (fit conditions):
+  uncalibrated               ECE=0.066  Brier=0.066  AUROC=0.815
+  calibrated (temperature)   ECE=0.065  Brier=0.066  AUROC=0.815
+  T = 1.039
+Coefficients (standardised; positive = more likely wrong):
+  slot_type=number         -1.859
+  slot_type=day            -1.298
+  slot_type=time           -1.072
+  slot_type=phone          -0.945
+  mean_logprob             -0.921
+  slot_type=category       -0.594
+  agreement                -0.358
+  slot_type=other          +0.000
+  no_speech_prob           +0.003
+  snr_est                  +0.019
+  compression_ratio        +0.041
+  min_logprob              +0.200
+  slot_type=name           +2.644
+  slot_type=email          +3.125
+Repair outcomes from 6108 save-point replays
+Repair outcomes (pooled over slot types):
+  confirm|*  r=0.690  e=0.000  c=  8.5s  (n_wrong=656, n_right=5452)
+  spell|*    r=0.944  e=0.044  c= 19.9s  (n_wrong=609, n_right=976)
+  type|*     r=0.939  e=0.010  c= 19.1s  (n_wrong=656, n_right=5452)
+Saved models/fit/estimator.json and models/fit/outcomes.json
