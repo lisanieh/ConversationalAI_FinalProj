@@ -94,22 +94,26 @@ def table6(d):
     return t.reindex(ORDER).round(1)
 
 
-def table4(logdir):
+def table4(new, logdir):
+    """Task success from per_dialogue.csv, grouped by the voice and can-type trait in the logs.
+    Both traits are fixed per (goal, seed), so they join on (seed, dialogue_id)."""
     files = glob.glob(str(Path(logdir) / "eval_s*_*" / "dialogues.jsonl"))
     if not files:
         print(f"\n(Table 4 skipped: no {logdir}/eval_s*_*/dialogues.jsonl)")
         return None
     rows = [json.loads(l) for f in files for l in open(f, encoding="utf8") if l.strip()]
-    d = pd.DataFrame(rows)
+    traits = (pd.DataFrame(rows)[["seed", "dialogue_id", "voice", "can_type"]]
+              .drop_duplicates(["seed", "dialogue_id"]))
+    d = new.merge(traits, on=["seed", "dialogue_id"], how="left")
     d["accent"] = d.voice.str[0].map({"a": "American", "b": "British"})
     d["gender"] = d.voice.str[1].map({"f": "female", "m": "male"})
     d["typing"] = d.can_type.map({True: "can type", False: "cannot type"})
-    pols = {"accept": "no rep.", "u2r": "U2R60", "u2r:120": "U2R120", "typed": "typed"}
+    pols = {"no_repair": "no rep.", "U2R": "U2R60", "U2R_Cw120": "U2R120", "typed_input": "typed"}
     d = d[d.policy.isin(pols)]
     out = []
     for g in ["typing", "accent", "gender"]:
         t = d.pivot_table(index=g, columns="policy", values="task_success", aggfunc="mean") * 100
-        n = d[d.policy == "u2r"].groupby(g).size().rename("n")
+        n = d[d.policy == "U2R"].groupby(g).size().rename("n")
         out.append(pd.concat([n, t[list(pols)].rename(columns=pols).round(1)], axis=1))
     return pd.concat(out)
 
@@ -181,7 +185,7 @@ def main():
     figures(t2, a.figs)
     print("\nTable 3: spelling read-back ablation (task success %)\n", table3(new, old, rng).to_string(index=False))
     print("\nTable 6: task success (%) per condition\n", table6(new).to_string())
-    t4 = table4(a.logs)
+    t4 = table4(new, a.logs)
     if t4 is not None:
         print("\nTable 4: task success (%) by user group\n", t4.to_string())
 
