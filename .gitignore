@@ -1,4 +1,4 @@
-﻿*.wav
+*.wav
 *.mp3
 *.flac
 *.tar.gz
@@ -13,7 +13,8 @@ __pycache__/
 *.wav
 
 # Trained estimator / outcome tables
-models/
+models/*
+!models/fit/
 
 
 # Experiment outputs (restored after the audio merge)
