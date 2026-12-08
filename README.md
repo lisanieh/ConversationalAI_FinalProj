@@ -55,7 +55,7 @@ To run the analysis only, without GPUs, `pip install -r requirements-lock.txt` (
 
 | Paper item | Command | Output |
 |---|---|---|
-| Table 1, estimator quality | `cd error_scripts && python evaluate.py --runs ../logs_final/eval_s*_* --slots ../logs_final/eval_all/eval_slots.jsonl --out ../results_readback` | `results_readback/estimate_error.csv`, `estimate_by_type.csv` |
+| Table 1, estimator quality | `cd error_scripts && python evaluate.py --turns ../logs_final/eval_all/eval_turns.jsonl --goals ../logs_final/eval_all/goals.json --slots ../logs_final/eval_all/eval_slots.jsonl --out ../results_readback` (about 15 min; rebuilds every file in `results_readback/` exactly) | `results_readback/estimate_error.csv`, `estimate_by_type.csv` |
 | Figure 1, reliability diagrams | same command | `results_readback/reliability_sidetalk_5_{p_hat,p_llm}.png` |
 | RQ1 error types | same command | `results_readback/mistake_types.csv` |
 | Table 2, multi-turn numbers, Table 6 | `python analysis/paper_tables.py` | printed |
@@ -87,7 +87,7 @@ done; done
 
 # 4. Merge and evaluate
 python -m assistant_agent.export logs/eval_s*_* --out logs/eval_all
-cd error_scripts && python evaluate.py --runs ../logs/eval_s*_* \
+cd error_scripts && python evaluate.py --turns ../logs/eval_all/eval_turns.jsonl --goals ../logs/eval_all/goals.json \
        --slots ../logs/eval_all/eval_slots.jsonl --out ../results && cd ..
 python analysis/paper_tables.py --new results/per_dialogue.csv --logs logs
 ```
