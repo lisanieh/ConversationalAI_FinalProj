@@ -121,3 +121,7 @@ Each run also writes the exact prompts it used to `<logdir>/agent_prompts.txt`.
 - **Hardware:** single NVIDIA H100 GPUs on PACE-ICE, with 8 CPU cores and 64 GB RAM per job, running one vLLM server each for the customer and the agent.
 - **Run time:** a fit job takes about 3.3 h, and an eval job covering two conditions takes about 3 h. One full run is about 28 GPU-hours.
 - **Total:** about 100 H100 GPU-hours, including both full runs, smoke tests and debugging. No paid API was used.
+
+## Use of AI tools
+
+We used Claude (Anthropic) as a coding and writing assistant: to write and debug analysis and evaluation scripts (for example the bootstrap and permutation tests, the error-type labeller and the figure scripts), to draft and edit parts of this README and the paper, and to help diagnose failed cluster jobs. Every result in this repository was produced by our own code from our own logs and checked by the authors, who take full responsibility for the content.
