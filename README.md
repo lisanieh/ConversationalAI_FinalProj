@@ -124,4 +124,4 @@ Each run also writes the exact prompts it used to `<logdir>/agent_prompts.txt`.
 
 ## Use of AI tools
 
-We used Claude (Anthropic) as a coding and writing assistant: to write and debug analysis and evaluation scripts (for example the bootstrap and permutation tests, the error-type labeller and the figure scripts), to draft and edit parts of this README and the paper, and to help diagnose failed cluster jobs. Every result in this repository was produced by our own code from our own logs and checked by the authors, who take full responsibility for the content.
+The research design, system, experiments and analysis are the authors' own: we designed the study, built the pipeline, ran every fit and evaluation job on PACE-ICE, and interpreted the results. We used Claude (Anthropic) as a coding and writing assistant, to help write and debug parts of the code (for example the analysis and figure scripts and the spelled-value read-back), to suggest fixes when cluster jobs failed, and to help edit the README and the paper. All results come from our own runs and logs, and the authors checked every number and take full responsibility for the content.
